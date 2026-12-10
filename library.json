@@ -1,0 +1,32 @@
+{
+    "name": "OpenLcbCLib",
+    "version": "1.1.0",
+    "description": "OpenLCB C Library - Core protocol stack",
+    "authors": {
+        "name": "Jim Kueneman",
+        "email": "james.kueneman@example.com"
+    },
+    "platforms": [
+        "espressif32"
+    ],
+    "keywords": [
+        "openlcb",
+        "lcc",
+        "transport"
+    ],
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/jkuemenman/OpenLcbCLib.git"
+    },
+    "build": {
+        "includeDir": "src/openlcb",
+        "srcDir": "src",
+        "srcFilter": [
+            "+<openlcb/*.c>",
+            "+<drivers/thread/*.c>",
+            "+<utilities/*.c>",
+            "-<**/*_Test.*>",
+            "-<test/**>"
+        ]
+    }
+}

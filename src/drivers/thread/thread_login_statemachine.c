@@ -1,0 +1,88 @@
+/* \\copyright
+ * Copyright (c) 2026, Jim Kueneman
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *  - Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *  - Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *  - THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ *  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS
+ *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ */
+
+#include "thread_login_statemachine.h"
+#include "thread_login_message_handler.h"
+
+/* Login state context */
+static thread_login_state_enum _login_state = THREAD_LOGIN_IDLE;
+static bool _login_link_up = false;
+
+/* Callback interface - saved during initialize */
+static interface_thread_login_state_machine_t *_interface;
+
+/* Local node reference for on_login_complete callback */
+static struct openlcb_node_TAG *_completed_node = NULL;
+
+void ThreadLoginStatemachine_initialize(const interface_thread_login_state_machine_t *iface) {
+    _interface = (interface_thread_login_state_machine_t *)iface;
+    _login_state = THREAD_LOGIN_IDLE;
+    _login_link_up = false;
+    _completed_node = NULL;
+}
+
+bool ThreadLoginStatemachine_run(void) {
+    if (_login_state == THREAD_LOGIN_IDLE) {
+        return false; /* Nothing to do */
+    }
+
+    if (_login_state == THREAD_LOGIN_SEND_VERIFY) {
+        /* Send Verify Node ID Global */
+        ThreadLogin_send_verify_node_id_global();
+        _login_state = THREAD_LOGIN_WAIT_VERIFIED;
+        return true; /* Work pending */
+    }
+
+    if (_login_state == THREAD_LOGIN_WAIT_VERIFIED) {
+        /* Check if we have Verified Node ID replies from the network.
+         * In a real implementation, this would check for replies.
+         * For now, just mark as complete after a timeout or when
+         * the application indicates replies are received. */
+        _login_state = THREAD_LOGIN_COMPLETE;
+
+        /* Hand off to OpenLCB core login */
+        if (_interface && _interface->on_login_complete) {
+            _interface->on_login_complete(_completed_node);
+        }
+
+        return true; /* Work pending (one more call to clean up) */
+    }
+
+    if (_login_state == THREAD_LOGIN_COMPLETE) {
+        /* Login complete - return idle */
+        _login_state = THREAD_LOGIN_IDLE;
+        return false;
+    }
+
+    return false;
+}
+
+void ThreadLoginStatemachine_link_up(void) {
+    _login_link_up = true;
+    _login_state = THREAD_LOGIN_SEND_VERIFY;
+}
+
+uint8_t ThreadLoginStatemachine_get_state(void) {
+    return (uint8_t)_login_state;
+}

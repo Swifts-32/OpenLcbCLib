@@ -1,0 +1,239 @@
+/* \copyright
+ * Copyright (c) 2026, Jim Kueneman
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *  - Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *  - Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *  - THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ *  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS
+ *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ *
+ * @file thread_types.h
+ * @brief Thread transport packet types and constants for OpenLcbCLib.
+ *
+ * @details Defines the Thread OpenLCB packet header format, flags, MTI codes,
+ * and constants used by the Thread transport driver.
+ *
+ * @author Jim Kueneman
+ * @date 12 Sep 2026
+ */
+#ifndef __DRIVERS_THREAD_THREAD_TYPES_H__
+#define __DRIVERS_THREAD_THREAD_TYPES_H__
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "../openlcb/openlcb_types.h"
+
+/** @brief Thread OpenLCB Packet Header Format
+ *
+ *  Based on OpenLCB Chapter 27, adapted for Thread mesh networking.
+ *  Total header size: 23 bytes.
+ *
+ *  Layout (big-endian):
+ *  - Byte 0:   Version (1 byte, must be 0x01)
+ * - Byte 1:   Flags (1 byte, see thread_flags_t)
+ * - Bytes 2-3: Message Type (2 bytes, big-endian MTI)
+ * - Byte 4:   Hop Limit (1 byte, default 15 = link-local/mesh-wide)
+ * - Bytes 5-10: Source Node ID (6 bytes, 48-bit)
+ * - Bytes 11-16: Destination Node ID (6 bytes, 48-bit, 0 = multicast)
+ * - Bytes 17-18: Payload Length (2 bytes, big-endian)
+ * - Bytes 19-20: Sequence Number (2 bytes, big-endian)
+ * - Bytes 21-22: CRC-16 (2 bytes, big-endian)
+ */
+#define THREAD_PACKET_HEADER_LEN 23
+
+/** @brief Version byte value for Thread OpenLCB packets */
+#define THREAD_PACKET_VERSION 0x01
+
+/** @brief Flags byte bit definitions */
+typedef enum {
+    THREAD_FLAG_RELIABLE     = 0x80, /**< 1 = request ACK/retries, 0 = best-effort */
+    THREAD_FLAG_FRAGMENTED   = 0x40, /**< 1 = this is a fragment, 0 = complete message */
+    THREAD_FLAG_FIRST_FRAG   = 0x20, /**< 1 = first fragment of multi-fragment */
+    THREAD_FLAG_LAST_FRAG    = 0x10, /**< 1 = last fragment */
+    THREAD_FLAG_MULTICAST   = 0x08, /**< 1 = Thread multicast dst, 0 = unicast */
+    THREAD_FLAG_BRIDGE      = 0x04, /**< 1 = originated from another transport */
+    THREAD_FLAG_RESERVED3   = 0x02,
+    THREAD_FLAG_RESERVED2   = 0x01,
+} thread_flags_enum;
+
+/** @brief Construct flags byte from individual flags */
+#define THREAD_FLAGS(rel, frag, first, last, mcast, bridge)     ((uint8_t)(rel << 7 | frag << 6 | first << 5 | last << 4 | mcast << 3 | bridge << 2))
+
+/** @brief Message Type (MTI) - same values as openlcb_defines.h */
+#define THREAD_MTI_INITIALIZATION_COMPLETE      0x0100
+#define THREAD_MTI_INITIALIZATION_COMPLETE_SIMPLE 0x0101
+#define THREAD_MTI_VERIFY_NODE_ID_ADDRESSED     0x0488
+#define THREAD_MTI_VERIFY_NODE_ID_GLOBAL        0x0490
+#define THREAD_MTI_VERIFIED_NODE_ID             0x0170
+#define THREAD_MTI_OPTIONAL_INTERACTION_REJECTED 0x0068
+#define THREAD_MTI_TERMINATE_DUE_TO_ERROR       0x00A8
+#define THREAD_MTI_PROTOCOL_SUPPORT_INQUIRY     0x0828
+#define THREAD_MTI_PROTOCOL_SUPPORT_REPLY       0x0668
+
+/** @brief Default hop limit for Thread mesh forwarding */
+#define THREAD_DEFAULT_HOP_LIMIT 15
+
+/** @brief Maximum Thread MTU (maximum payload bytes after header) */
+#define THREAD_MAX_PAYLOAD_LEN 1200 /**< ~1280 Thread MTU - 23 header - 5 overhead */
+
+/** @brief Thread multicast destination address */
+#define THREAD_MULTICAST_ADDRESS 0x0100 /**< ff02::1 all-nodes (first 2 bytes) */
+
+/** @brief Thread all-routers multicast address */
+#define THREAD_ROUTERS_MULTICAST_ADDRESS 0x0200 /**< ff02::2 */
+
+/** @brief Thread sequence window for duplicate detection */
+#define THREAD_SEQ_WINDOW 256
+
+/** @brief Thread discovery constants */
+#define THREAD_DISCOVERY_TIMEOUT_TICKS 1200 /**< 120 seconds at 100ms ticks */
+#define THREAD_JOINER_PSK_MAX_LEN 72
+
+/** @brief Thread operational dataset fields (for commissioning) */
+typedef struct {
+    otNetworkName network_name; /**< Network name (SSID equivalent) */
+    otExtendedPanId ext_pan_id; /**< Extended PAN ID */
+    uint16_t pan_id; /**< PAN ID */
+    uint8_t channel; /**< Channel 11-26 */
+    otIp6Address prefix; /**< IPv6 prefix */
+    uint8_t key[16]; /**< Link key */
+    uint8_t master_key[16]; /**< Master key */
+    uint8_t device_role; /**< OT_DEVICE_ROLE_* */
+    uint16_t rloc16; /**< RLOC16 */
+} thread_dataset_t;
+
+/** @brief Thread node directory entry */
+typedef struct {
+    node_id_t node_id; /**< 48-bit OpenLCB Node ID */
+    uint16_t rloc16; /**< Thread RLOC16 */
+    uint8_t mesh_role; /**< Leader/Router/Child/Detached */
+    uint8_t flags; /**< Node flags */
+    uint32_t last_seen_tick; /**< Last seen 100ms tick */
+    uint16_t last_seq; /**< Last sequence number seen */
+    bool is_local; /**< True if on this device */
+    transport_type_enum transport; /**< Source transport */
+} thread_node_entry_t;
+
+/** @brief Thread discovery result */
+typedef struct {
+    node_id_t node_id;
+    uint16_t rloc16;
+    uint8_t mesh_role;
+    int8_t rssi; /**< Received signal strength */
+    bool joinable;
+} thread_discovery_result_t;
+
+/** @brief Thread commissioning PSK */
+typedef struct {
+    uint8_t psk[THREAD_JOINER_PSK_MAX_LEN];
+    uint8_t psk_len;
+} thread_psk_t;
+
+/** @brief Thread message state */
+typedef struct {
+    openlcb_msg_state_t state;
+    uint8_t flags;
+    uint16_t sequence;
+    uint8_t hop_limit;
+} thread_msg_state_t;
+
+/** @brief Thread packet control block (TX context) */
+typedef struct {
+    uint8_t header[THREAD_PACKET_HEADER_LEN];
+    uint8_t *payload; /**< Points into msg payload or static buffer */
+    uint16_t payload_len;
+    uint16_t frag_id; /**< Fragment ID for multi-fragment messages */
+    uint16_t frag_offset; /**< Fragment offset */
+    uint16_t frag_total; /**< Fragment total size */
+    bool is_fragment;
+} thread_tx_context_t;
+
+/** @brief Thread packet control block (RX context) */
+typedef struct {
+    uint8_t header[THREAD_PACKET_HEADER_LEN];
+    uint8_t payload[THREAD_MAX_PAYLOAD_LEN + THREAD_PACKET_HEADER_LEN];
+    uint16_t payload_len;
+    uint16_t orig_src_id; /**< Source ID from first frame */
+    uint16_t orig_mti; /**< MTI from first frame */
+    uint8_t frag_state; /**< 0 = no assembly, 1 = first, 2 = middle, 3 = last */
+    uint16_t frag_id; /**< Fragment ID for assembly */
+    uint16_t frag_total; /**< Total payload size for assembly */
+    bool in_process;
+} thread_rx_context_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
+/** @brief Initialize a Thread packet header */
+void thread_packet_init_header(uint8_t *header,
+                               uint8_t flags,
+                               uint16_t mti,
+                               uint8_t hop_limit,
+                               node_id_t src_id,
+                               node_id_t dst_id,
+                               uint16_t payload_len,
+                               uint16_t sequence);
+
+/** @brief Encode a Thread packet into a buffer */
+uint16_t thread_packet_encode(uint8_t *buf, const uint8_t *header, uint16_t header_len,
+                              const uint8_t *payload, uint16_t payload_len);
+
+/** @brief Decode a Thread packet from a buffer */
+bool thread_packet_decode(const uint8_t *buf, uint16_t buf_len,
+                          uint8_t *header, uint16_t *header_len,
+                          uint8_t *payload, uint16_t *payload_len,
+                          node_id_t *src_id, node_id_t *dst_id,
+                          uint16_t *mti, uint8_t *flags,
+                          uint16_t *sequence);
+
+/** @brief Compute CRC-16 over a buffer */
+uint16_t thread_packet_compute_crc(const uint8_t *data, uint16_t len);
+
+/** @brief Verify CRC-16 on a received packet */
+bool thread_packet_verify_crc(const uint8_t *buf, uint16_t buf_len);
+
+/** @brief Set the BRIDGE flag in a message's flags field */
+void thread_set_bridge_flag(openlcb_msg_t *msg);
+
+/** @brief Clear the BRIDGE flag in a message's flags field */
+void thread_clear_bridge_flag(openlcb_msg_t *msg);
+
+/** @brief Check if BRIDGE flag is set */
+bool thread_is_bridge const openlcb_msg_t *msg);
+
+/** @brief Set the RELIABLE flag in a message's flags field */
+void thread_set_reliable_flag(openlcb_msg_t *msg);
+
+/** @brief Check if RELIABLE flag is set */
+bool thread_is_reliable_flag_set(const openlcb_msg_t *msg);
+
+/** @brief Increment and return the sequence number for a source */
+uint16_t thread_increment_sequence(node_id_t src_id);
+
+/** @brief Check if a sequence number is a duplicate for a given source */
+bool thread_is_duplicate_sequence(node_id_t src_id, uint16_t seq);
+
+/** @brief Get the default hop limit for a message */
+uint8_t thread_get_default_hop_limit(void);
+
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
+
+#endif /* __DRIVERS_THREAD_THREAD_TYPES_H__ */

@@ -36,6 +36,7 @@
  */
 
 #include "openlcb_config.h"
+#include "openlcb_transport.h"
 
 #include <string.h>
 
@@ -1380,6 +1381,38 @@ void OpenLcbConfig_initialize(const openlcb_config_t *config) {
 
     // 3. Initialize modules in dependency order
     ProtocolSnip_initialize(&_snip);
+
+#ifdef OPENLCB_COMPILE_THREAD
+    // Thread transport initialization
+    // TODO: Implement thread_config_initialize() in Phase 3
+    // For now, register the transport interface
+    transport_interface_t thread_iface = {
+        .version = 1,
+        .type = TRANSPORT_THREAD,
+        .name = "Thread",
+        .send_openlcb_msg = NULL,  // Will be set when thread transport is implemented
+        .link_up = NULL,
+        .link_down = NULL,
+        .is_link_up = NULL,
+    };
+    TransportRegistry_register(&thread_iface);
+#endif
+
+#ifdef OPENLCB_COMPILE_USB
+    // USB transport initialization
+    // TODO: Implement usb_config_initialize() in Phase 4
+    // For now, register the transport interface
+    transport_interface_t usb_iface = {
+        .version = 1,
+        .type = TRANSPORT_USB,
+        .name = "USB",
+        .send_openlcb_msg = NULL,  // Will be set when USB transport is implemented
+        .link_up = NULL,
+        .link_down = NULL,
+        .is_link_up = NULL,
+    };
+    TransportRegistry_register(&usb_iface);
+#endif
 
 #ifdef OPENLCB_COMPILE_DATAGRAMS
     ProtocolDatagramHandler_initialize(&_datagram);

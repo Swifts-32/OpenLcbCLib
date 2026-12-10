@@ -79,6 +79,7 @@
 #include "openlcb_buffer_list.h"
 #include "openlcb_defines.h"
 #include "openlcb_buffer_fifo.h"
+#include "openlcb_transport.h"
 
 
 
@@ -284,12 +285,21 @@ static openlcb_node_t *_find_local_sender(const openlcb_msg_t *msg) {
      */
 static bool _send_to_transport(openlcb_msg_t *msg) {
 
-    if (!_interface->send_openlcb_msg(msg)) {
-
-        return false;
-
+    // Use the transport registry to send the message based on dest_transport
+    if (msg->dest_transport != TRANSPORT_MAX) {
+        // Send to a specific transport
+        if (!TransportRegistry_send(msg->dest_transport, msg)) {
+            // Fall back to broadcasting if the specific transport failed
+            uint8_t sent = TransportRegistry_broadcast(msg, TRANSPORT_MAX);
+            (void)sent;
+        }
+    } else {
+        // No specific destination - broadcast to all transports
+        uint8_t sent = TransportRegistry_broadcast(msg, TRANSPORT_MAX);
+        (void)sent;
     }
 
+    // Datagram sent tracking
     if ((msg->mti == MTI_DATAGRAM) && _interface->datagram_sent) {
 
         openlcb_node_t *sender = _find_local_sender(msg);
@@ -303,7 +313,6 @@ static bool _send_to_transport(openlcb_msg_t *msg) {
     }
 
     return true;
-
 }
 
     /**

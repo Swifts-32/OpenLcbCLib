@@ -1,3 +1,4 @@
+#pragma once
 /** \copyright
  * Copyright (c) 2025, Jim Kueneman
  * All rights reserved.
@@ -37,8 +38,6 @@
 
 // This is a guard condition so that contents of this file are not included
 // more than once.
-#ifndef __OPENLCB_CONFIG__
-#define __OPENLCB_CONFIG__
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -126,6 +125,24 @@
 #endif
 
 #ifdef OPENLCB_COMPILE_TCP
+
+#pragma message "OpenLcbCLib: TRANSPORT = TCP/IP"
+
+#else
+#pragma message "OpenLcbCLib: no transport defined"
+#endif
+
+#ifdef OPENLCB_COMPILE_THREAD
+#pragma message "OpenLcbCLib: TRANSPORT = THREAD"
+#else
+#pragma message "OpenLcbCLib: no Thread transport"
+#endif
+
+#ifdef OPENLCB_COMPILE_USB
+#pragma message "OpenLcbCLib: TRANSPORT = USB"
+#else
+#pragma message "OpenLcbCLib: no USB transport"
+#endif
 #pragma message "OpenLcbCLib: TRANSPORT = TCP/IP"
 #endif
 
@@ -189,7 +206,6 @@
 #pragma message "OpenLcbCLib: DCC_CV = OFF"
 #endif
 
-#endif /* OPENLCB_COMPILE_VERBOSE */
 
 #ifdef OPENLCB_COMPILE_STREAM
 #include "protocol_stream_handler.h"
@@ -733,4 +749,3 @@ extern void OpenLcbConfig_run(void);
 }
 #endif /* __cplusplus */
 
-#endif /* __OPENLCB_CONFIG__ */
