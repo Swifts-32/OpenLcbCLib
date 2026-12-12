@@ -37,6 +37,8 @@
 #include "thread_tx_statemachine.h"
 #include "thread_router.h"
 
+#include "../../openlcb/openlcb_defines.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -66,7 +68,13 @@ static void _hand_new_nodes_to_openlcb_login(void) {
     while (node) {
         if (node->state.run_state == THREAD_RUNSTATE_INIT) {
             node->state.permitted = true;
-            node->state.run_state = THREAD_RUNSTATE_LOADING_INIT_COMPLETE;
+            /* Hand off to OpenLCB core login state machine: use the OpenLCB
+             * core run state (RUNSTATE_LOAD_INITIALIZATION_COMPLETE = 10),
+             * not the Thread-specific state value.  The OpenLCB login
+             * state machine's process() switch only matches OpenLCB core
+             * RUNSTATE_* values; Thread-specific values (1-5) would never
+             * be matched, leaving the node stuck at run_state=0. */
+            node->state.run_state = RUNSTATE_LOAD_INITIALIZATION_COMPLETE;
         }
         node = _interface->openlcb_node_get_next(THREAD_STATEMACHINE_NODE_ENUMERATOR_KEY);
     }
