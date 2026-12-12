@@ -66,13 +66,13 @@ bool ThreadLoginStatemachine_run(void) {
             _interface->on_login_complete(_completed_node);
         }
 
-        return true; /* Work pending (one more call to clean up) */
+        return true; /* Work pending — stay in COMPLETE until acknowledged */
     }
 
     if (_login_state == THREAD_LOGIN_COMPLETE) {
-        /* Login complete - return idle */
-        _login_state = THREAD_LOGIN_IDLE;
-        return false;
+        /* Login complete — stay here until ThreadMainStatemachine
+         * acknowledges via ThreadLoginStatemachine_acknowledge_complete(). */
+        return true;
     }
 
     return false;
@@ -81,6 +81,16 @@ bool ThreadLoginStatemachine_run(void) {
 void ThreadLoginStatemachine_link_up(void) {
     _login_link_up = true;
     _login_state = THREAD_LOGIN_SEND_VERIFY;
+}
+
+/** @brief Acknowledge login completion — transition from COMPLETE to IDLE.
+ *  Called by ThreadMainStatemachine after detecting THREAD_LOGIN_COMPLETE
+ *  and transitioning the link to RUNNING state.
+ */
+void ThreadLoginStatemachine_acknowledge_complete(void) {
+    if (_login_state == THREAD_LOGIN_COMPLETE) {
+        _login_state = THREAD_LOGIN_IDLE;
+    }
 }
 
 uint8_t ThreadLoginStatemachine_get_state(void) {

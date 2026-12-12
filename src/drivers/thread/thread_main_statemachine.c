@@ -127,13 +127,18 @@ bool ThreadMainStatemachine_run(void) {
     // Drive login sequence
     if (_statemachine_info.link_state == THREAD_LINK_STATE_LOGGING_IN) {
 
-        if (_interface->login_run()) {
+        bool login_busy = _interface->login_run();
 
-            busy = true;
-
-        } else if (_interface->login_get_state() == THREAD_LOGIN_COMPLETE) {
+        if (_interface->login_get_state() == THREAD_LOGIN_COMPLETE) {
 
             _statemachine_info.link_state = THREAD_LINK_STATE_RUNNING;
+
+            /* Acknowledge completion so the login SM can reset to IDLE */
+            ThreadLoginStatemachine_acknowledge_complete();
+
+        } else if (login_busy) {
+
+            busy = true;
 
         }
 
@@ -146,7 +151,9 @@ bool ThreadMainStatemachine_run(void) {
     }
 
     // Drive link control pending replies
-    if (_interface->link_control_run(&_statemachine_info)) {
+    if (_interface->link_control_run &&
+
+        _interface->link_control_run(&_statemachine_info)) {
 
         busy = true;
 

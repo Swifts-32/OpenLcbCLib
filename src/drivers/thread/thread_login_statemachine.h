@@ -101,6 +101,12 @@ extern uint8_t ThreadLoginStatemachine_get_state(void);
 /** @brief Signals that the Thread link is up. */
 extern void ThreadLoginStatemachine_link_up(void);
 
+/** @brief Acknowledge login completion — transition from COMPLETE to IDLE.
+ *  Called by ThreadMainStatemachine after detecting THREAD_LOGIN_COMPLETE
+ *  and transitioning the link to RUNNING state.
+ */
+extern void ThreadLoginStatemachine_acknowledge_complete(void);
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */

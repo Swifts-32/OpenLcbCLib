@@ -99,6 +99,10 @@
 #include "../drivers/tcp_ip/tcp_config.h"
 #endif
 
+#ifdef OPENLCB_COMPILE_THREAD
+#include "../drivers/thread/thread_main_statemachine.h"
+#endif
+
 // ---- Internal storage for built interface structs ----
 
 static interface_openlcb_main_statemachine_t _main_sm;
@@ -1530,6 +1534,9 @@ void OpenLcbConfig_run(void) {
 
 #ifdef OPENLCB_COMPILE_CAN
     CanMainStatemachine_run();
+#endif
+#ifdef OPENLCB_COMPILE_THREAD
+    ThreadMainStatemachine_run();
 #endif
     OpenLcbLoginStatemachine_run();
     OpenLcbMainStatemachine_run();
