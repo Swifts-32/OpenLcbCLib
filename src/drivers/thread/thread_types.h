@@ -62,8 +62,6 @@ typedef enum {
     THREAD_RUNSTATE_RUN              = 5,   /**< Normal operation */
 } thread_runstate_enum;
 
-#define THREAD_STATEMACHINE_NODE_ENUMERATOR_KEY 0x10
-
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */

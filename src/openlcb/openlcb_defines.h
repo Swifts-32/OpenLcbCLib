@@ -1231,7 +1231,7 @@ extern "C" {
  */
 
     /** @brief Maximum number of internal system enumeration keys */
-#define MAX_INTERNAL_ENUM_KEYS_VALUES 6
+#define MAX_INTERNAL_ENUM_KEYS_VALUES 7
 
     /** @brief Maximum number of enumeration keys available for user/application */
 #define MAX_USER_ENUM_KEYS_VALUES 4
@@ -1271,6 +1271,9 @@ extern "C" {
 
     /** @brief Enumeration key used by sibling dispatch in login state machine */
 #define OPENLCB_LOGIN_SIBLING_DISPATCH_NODE_ENUMERATOR_INDEX (MAX_USER_ENUM_KEYS_VALUES + 5)
+
+    /** @brief Enumeration key used by Thread main state machine */
+#define THREAD_STATEMACHINE_NODE_ENUMERATOR_KEY (MAX_USER_ENUM_KEYS_VALUES + 6)
 
     /** @} */ // end of node_enum_keys
 

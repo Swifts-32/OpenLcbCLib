@@ -103,6 +103,12 @@ void ThreadMainStatemachine_link_up(void) {
     _statemachine_info.pending_status_reply = 0;
     _statemachine_info.pending_drop_reply = 0;
 
+    /* Start the Thread login state machine (Verify Node ID Global) so that
+     * new nodes can be handed off to the OpenLCB core login sequence once
+     * the link is running. */
+    if (_interface->login_link_up)
+        _interface->login_link_up();
+
     if (_interface->on_link_status_changed)
         _interface->on_link_status_changed(true);
 
