@@ -28,7 +28,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 GTEST_INC=""
 for d in "$ROOT"/test/build/_deps/googletest-src/googletest/include; do [ -d "$d" ] && GTEST_INC="$d"; done
 
-CFLAGS="-std=gnu99 -Wall -Werror -Wno-error=#warnings -Wno-attributes -D__psv__= -D_SYS_COMMON_H -DSYS_TASKS_PRIORITY=int -D_GNU_SOURCE -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
+CFLAGS="-std=gnu99 -Wall -Werror -Wno-attributes -Wno-error=cpp -D__psv__= -D_SYS_COMMON_H -DSYS_TASKS_PRIORITY=int -D_GNU_SOURCE -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
 SRC=$(find "$ROOT/src/openlcb" "$ROOT/src/drivers/canbus" "$ROOT/src/drivers/tcp_ip" "$ROOT/src/utilities" -name '*.c' | sort)
 ALLFLAGS="CAN TCP EVENTS DATAGRAMS MEMORY_CONFIGURATION FIRMWARE BROADCAST_TIME TRAIN TRAIN_SEARCH STREAM DCC_DETECTOR DCC_CV"
 STATUS=0
@@ -41,7 +41,8 @@ synth() {
     local name=$1; shift
     cp -r "$ROOT/test/user_config/typical" "$OUT/cfg_$name"
     for f in "$@"; do
-        sed -i '' -E "/^[[:space:]]*#define OPENLCB_COMPILE_$f\$/d" "$OUT/cfg_$name/openlcb_user_config.h"
+        sed -i.bak -E "/^[[:space:]]*#define OPENLCB_COMPILE_$f\$/d" "$OUT/cfg_$name/openlcb_user_config.h"
+        rm -f "$OUT/cfg_$name/openlcb_user_config.h.bak"
     done
     CFGS="$CFGS $name"
 }
@@ -56,7 +57,8 @@ synth typical_no_EVENTS EVENTS BROADCAST_TIME DCC_DETECTOR TRAIN TRAIN_SEARCH
 synth typical_no_MEMCFG MEMORY_CONFIGURATION FIRMWARE DCC_CV
 synth typical_no_DATAGRAMS DATAGRAMS MEMORY_CONFIGURATION FIRMWARE DCC_CV
 synth typical_tcp_only CAN
-sed -i '' -E 's|^[[:space:]]*// #define OPENLCB_COMPILE_TCP|#define OPENLCB_COMPILE_TCP|' "$OUT/cfg_typical_tcp_only/openlcb_user_config.h"
+sed -i.bak -E 's|^[[:space:]]*// #define OPENLCB_COMPILE_TCP|#define OPENLCB_COMPILE_TCP|' "$OUT/cfg_typical_tcp_only/openlcb_user_config.h"
+rm -f "$OUT/cfg_typical_tcp_only/openlcb_user_config.h.bak"
 
 # ---- which public prefixes belong to which flag ---------------------------
 leak_prefixes() {
@@ -88,7 +90,7 @@ for n in $CFGS; do
     nm -g "$obj/lib.a" 2>/dev/null > "$obj/nm.txt"
     awk 'NF==3 && $2 ~ /^[A-Za-z]$/ && $2 != "U" {print $3}' "$obj/nm.txt" | sort -u > "$obj/defined.txt"
     awk 'NF==2 && $1=="U" {print $2}' "$obj/nm.txt" | sort -u > "$obj/undefined.txt"
-    comm -23 "$obj/undefined.txt" "$obj/defined.txt" | grep -E '^_[A-Z]' > "$obj/unresolved.txt" || true
+    comm -23 "$obj/undefined.txt" "$obj/defined.txt" | grep -E '^_[A-Z]' | grep -v '^_GLOBAL_OFFSET_TABLE_' > "$obj/unresolved.txt" || true
 
     defined_flags=$(grep -oE "^[[:space:]]*#define OPENLCB_COMPILE_[A-Z_]+" "$cfg/openlcb_user_config.h" | sed -E 's/.*OPENLCB_COMPILE_//')
     # BOOTLOADER implies DATAGRAMS + MEMORY_CONFIGURATION + FIRMWARE
@@ -118,7 +120,7 @@ else
     echo "Per-config compile tests (-fsyntax-only, C++14):"
     for t in minimal events_only datagrams_only memory_config broadcast_time train; do
         f="$ROOT/src/openlcb/openlcb_${t}_compile_Test.cxx"
-        if c++ -std=c++14 -fsyntax-only -Wall -Werror -Wno-error=#warnings -Wno-attributes -DGTEST -D__psv__= -D_SYS_COMMON_H -DSYS_TASKS_PRIORITY=int -D_GNU_SOURCE \
+        if c++ -std=c++14 -fsyntax-only -Wall -Werror -Wno-attributes -Wno-error=cpp -DGTEST -D__psv__= -D_SYS_COMMON_H -DSYS_TASKS_PRIORITY=int -D_GNU_SOURCE \
                 -I "$ROOT/test/user_config/$t" -I "$ROOT/templates/canbus" -I "$ROOT/src" -I "$ROOT/templates/tcp_ip" -I "$GTEST_INC" "$f" > "$OUT/compile_test_$t.log" 2>&1; then
             echo "  PASS $t"
         else

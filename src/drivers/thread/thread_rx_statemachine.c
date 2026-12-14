@@ -45,6 +45,7 @@
 #include <string.h>
 
 #include "../../openlcb/openlcb_defines.h"
+#include "../../openlcb/openlcb_config.h"
 
 #ifdef OPENLCB_COMPILE_THREAD
 
@@ -78,9 +79,13 @@ static uint16_t _rx_count;
 typedef struct {
     node_id_t originating_node_id;
     openlcb_msg_t *openlcb_msg;
+    uint32_t timestamp;  /**< 100ms tick when assembly started, for timeout */
 } thread_multipart_entry_t;
 
 static thread_multipart_entry_t _multipart_table[USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES];
+
+/** @brief Timeout for multi-part assembly in 100ms ticks (5 seconds = 50 ticks). */
+#define THREAD_MULTIPART_TIMEOUT_TICKS 50
 
 // =========================================================================
 // Internal helpers
@@ -99,6 +104,7 @@ static thread_multipart_entry_t *_find_multipart_slot(node_id_t node_id, bool is
         for (uint8_t i = 0; i < USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES; i++) {
             if (_multipart_table[i].originating_node_id == 0) {
                 _multipart_table[i].originating_node_id = node_id;
+                _multipart_table[i].timestamp = OpenLcbConfig_get_global_100ms_tick();
                 return &_multipart_table[i];
             }
         }
@@ -291,9 +297,10 @@ static void _process_thread_packet(const uint8_t *packet_start, uint16_t total_l
             if (!slot)
                 return; // No slot available
 
-            // Allocate buffer for assembly (use SNIP for multi-part)
+            // Allocate buffer for assembly (use SNIP for small, STREAM for large)
+            payload_type_enum assembly_type = (payload_len <= LEN_MESSAGE_BYTES_SNIP) ? SNIP : STREAM;
             _interface->lock_shared_resources();
-            slot->openlcb_msg = _interface->allocate_buffer(SNIP);
+            slot->openlcb_msg = _interface->allocate_buffer(assembly_type);
             _interface->unlock_shared_resources();
 
             if (!slot->openlcb_msg) {
@@ -329,7 +336,12 @@ static void _process_thread_packet(const uint8_t *packet_start, uint16_t total_l
 
             // Append payload
             if (payload_len > 0 && slot->openlcb_msg->payload) {
-                uint16_t max_p = LEN_MESSAGE_BYTES_SNIP;
+                uint16_t max_p;
+                switch (slot->openlcb_msg->payload_type) {
+                    case SNIP:     max_p = LEN_MESSAGE_BYTES_SNIP;     break;
+                    case STREAM:   max_p = LEN_MESSAGE_BYTES_STREAM;   break;
+                    default:       max_p = LEN_MESSAGE_BYTES_SNIP;     break;
+                }
                 uint16_t remaining = (max_p > slot->openlcb_msg->payload_count) ?
                     (max_p - slot->openlcb_msg->payload_count) : 0;
                 uint16_t copy_len = (payload_len < remaining) ? payload_len : remaining;
@@ -367,11 +379,29 @@ void ThreadRxStatemachine_initialize(const interface_thread_rx_statemachine_t *i
     _interface = interface;
     _rx_count = 0;
     memset(_multipart_table, 0, sizeof(_multipart_table));
+    for (uint8_t i = 0; i < USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES; i++) {
+        _multipart_table[i].timestamp = 0;
+    }
 }
 
 void ThreadRxStatemachine_incoming_data(uint8_t *data, uint16_t len) {
     if (!_interface)
         return;
+
+    // Purge timed-out multi-part assemblies (prevents slot exhaustion
+    // when middle/last fragments are lost)
+    {
+        uint8_t now = OpenLcbConfig_get_global_100ms_tick();
+        for (uint8_t i = 0; i < USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES; i++) {
+            if (_multipart_table[i].originating_node_id != 0 &&
+                _multipart_table[i].openlcb_msg != NULL) {
+                uint8_t elapsed = (uint8_t)(now - _multipart_table[i].timestamp);
+                if (elapsed >= THREAD_MULTIPART_TIMEOUT_TICKS) {
+                    _free_multipart_slot(&_multipart_table[i]);
+                }
+            }
+        }
+    }
 
     // Optional receive notification
     if (_interface->on_rx)
@@ -384,7 +414,7 @@ void ThreadRxStatemachine_incoming_data(uint8_t *data, uint16_t len) {
             // reset count, and let the next call start fresh.
             // The RX driver should have already drained its socket.
             _rx_count = 0;
-            break;
+            return;  // Don't process partial/corrupted frame
         }
         _rx_buffer[_rx_count++] = data[i];
     }

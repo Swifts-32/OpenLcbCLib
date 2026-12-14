@@ -1327,6 +1327,26 @@ static void _build_app_dcc_cv(void) {
     */
 void OpenLcbConfig_initialize(const openlcb_config_t *config) {
 
+    // Validate required callbacks are non-NULL
+    if (config == NULL || config->lock_shared_resources == NULL ||
+        config->unlock_shared_resources == NULL) {
+        return; // Cannot initialize without required callbacks
+    }
+
+#ifdef OPENLCB_COMPILE_MEMORY_CONFIGURATION
+    if (config->config_mem_read == NULL || config->config_mem_write == NULL ||
+        config->reboot == NULL) {
+        return; // Memory Configuration requires these callbacks
+    }
+#endif
+
+#ifdef OPENLCB_COMPILE_FIRMWARE
+    if (config->freeze == NULL || config->unfreeze == NULL ||
+        config->firmware_write == NULL) {
+        return; // Firmware upgrade requires these callbacks
+    }
+#endif
+
     _config = config;
 
     // 1. Buffer infrastructure -- always needed

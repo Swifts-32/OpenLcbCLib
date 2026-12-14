@@ -79,13 +79,26 @@ static uint16_t _alias_for_node_locked_assign(node_id_t node_id) {
             _alias_map[i].valid = true;
             _alias_map[i].node_id = node_id;
             _alias_map[i].alias = alias;
+            _alias_map[i].amd_emitted = false;
             return alias;
         }
     }
-    return 0;
+    // Table full: evict the oldest entry that has already had AMD emitted
+    // and is not the reserved local-node alias (0x001).
+    for (uint8_t i = 1; i < USB_GW_MAX_ALIASES; i++) {
+        if (_alias_map[i].valid && _alias_map[i].alias != 1 &&
+            _alias_map[i].amd_emitted) {
+            _alias_map[i].valid = false;
+            _alias_map[i].node_id = node_id;
+            _alias_map[i].alias = _alias_map[i].alias; // keep same alias
+            _alias_map[i].amd_emitted = false;
+            return _alias_map[i].alias;
+        }
+    }
+    return 0; // Table truly full, no evictable entry
 }
 
-static node_id_t _node_for_alias_locked(uint16_t alias) {
+__attribute__((unused)) static node_id_t _node_for_alias_locked(uint16_t alias) {
     for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
         if (_alias_map[i].valid && _alias_map[i].alias == alias)
             return _alias_map[i].node_id;
@@ -98,7 +111,7 @@ static void _emit_amd_frame(uint16_t alias, node_id_t node_id) {
         return; /* Do not emit AMD for an unassigned/zero Node ID */
 
     uint32_t can_id = 0x00701000u | ((uint32_t)alias & 0x0FFFu);
-    static usb_gridconnect_buffer_t gc_buffer;
+    static usb_gridconnect_buffer_t gc_buffer = {0};
     uint8_t data[8];
     data[0] = (uint8_t)((alias >> 8) & 0xFF);
     data[1] = (uint8_t)(alias & 0xFF);
@@ -140,13 +153,13 @@ static bool _gateway_active = false;
 
 static transport_interface_t _usb_iface;
 
-static openlcb_msg_t *_alloc(payload_type_enum type) {
+__attribute__((unused)) static openlcb_msg_t *_alloc(payload_type_enum type) {
     if (_interface && _interface->allocate_buffer)
         return _interface->allocate_buffer(type);
     return NULL;
 }
 
-static openlcb_msg_t *_push(openlcb_msg_t *msg) {
+__attribute__((unused)) static openlcb_msg_t *_push(openlcb_msg_t *msg) {
     if (_interface && _interface->push_to_fifo)
         return _interface->push_to_fifo(msg);
     return msg;
@@ -174,7 +187,7 @@ static bool _usb_send_openlcb_msg(openlcb_msg_t *msg) {
     if (!_gateway_active || !msg)
         return false;
 
-    static usb_gridconnect_buffer_t gc_buffer;
+    static usb_gridconnect_buffer_t gc_buffer = {0};
     uint16_t len = OpenLcbUsbGridConnect_encode(msg, &gc_buffer);
     if (len == 0)
 #if ENABLE_DEBUG_TEXT_LOGS
@@ -305,7 +318,7 @@ void UsbSerialGatewayDriver_poll_rx(void) {
 #endif
 #endif
 
-        static usb_gridconnect_buffer_t gc_buffer;
+        static usb_gridconnect_buffer_t gc_buffer = {0};
         if (OpenLcbUsbGridConnect_decode_byte((uint8_t)c, &gc_buffer)) {
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE

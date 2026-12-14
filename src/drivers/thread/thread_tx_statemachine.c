@@ -29,19 +29,14 @@
 #include <stdint.h>
 #include <string.h>
 
-static bool _tx_buffer_busy = false;
 static const interface_thread_tx_statemachine_t *_tx_interface;
 
 void ThreadTxStatemachine_initialize(const interface_thread_tx_statemachine_t *interface) {
     _tx_interface = interface;
-    _tx_buffer_busy = false;
 }
 
 bool ThreadTxStatemachine_send_openlcb_message(openlcb_msg_t *msg) {
     if (!msg)
-        return false;
-
-    if (_tx_buffer_busy)
         return false;
 
     if (!_tx_interface || !_tx_interface->is_thread_tx_buffer_clear())
@@ -64,9 +59,7 @@ bool ThreadTxStatemachine_send_openlcb_message(openlcb_msg_t *msg) {
      * transmit buffer availability and sequence assignment. */
     msg->sequence = thread_increment_sequence(msg->source_id);
 
-    _tx_buffer_busy = true;
     bool result = _tx_interface->transmit_thread_message(msg);
-    _tx_buffer_busy = false;
 
     return result;
 }
@@ -85,15 +78,14 @@ bool ThreadTxStatemachine_run_fragments(void) {
 
 bool ThreadTxStatemachine_send_link_control(uint16_t flags, const uint8_t *body, uint16_t body_len) {
     /* Build a link control frame (bit 15 clear) */
-    uint8_t ctrl_buf[23];
+    uint8_t ctrl_buf[THREAD_PACKET_HEADER_LEN];
     ctrl_buf[0] = THREAD_PACKET_VERSION;
-    ctrl_buf[1] = flags & 0x7F; /* clear bit 15 */
+    ctrl_buf[1] = (uint8_t)(flags & 0x7F); /* clear bit 15 */
     /* Encode length */
     uint16_t body_len_val = body_len;
     ctrl_buf[2] = (uint8_t)(body_len_val >> 8);
     ctrl_buf[3] = (uint8_t)(body_len_val & 0xFF);
-    /* Source Node ID (6 bytes) - would need from config */
-    /* Destination Node ID (6 bytes) - 0 for link control */
+    /* Source Node ID (6 bytes) - zero for link control */
     memset(&ctrl_buf[5], 0, 6);
     /* Payload Length (2 bytes) */
     ctrl_buf[11] = (uint8_t)(body_len_val >> 8);
@@ -101,16 +93,28 @@ bool ThreadTxStatemachine_send_link_control(uint16_t flags, const uint8_t *body,
     /* Sequence Number (2 bytes) */
     ctrl_buf[13] = 0;
     ctrl_buf[14] = 0;
+    /* Remaining header bytes (15-20) - zero */
+    memset(&ctrl_buf[15], 0, 6);
     /* CRC-16 */
     uint16_t crc = thread_packet_compute_crc(ctrl_buf, THREAD_PACKET_HEADER_LEN - 2);
     ctrl_buf[21] = (uint8_t)(crc >> 8);
     ctrl_buf[22] = (uint8_t)(crc & 0xFF);
 
-    /* Transmit */
-    bool result = _tx_interface->transmit_thread_message((openlcb_msg_t *)ctrl_buf);
+    /* Transmit raw control frame bytes via the TX callback.
+     * The transmit_thread_message callback expects an openlcb_msg_t*,
+     * but link control frames are raw bytes. Create a minimal wrapper
+     * message so the callback interface is respected. */
+    openlcb_msg_t ctrl_msg;
+    memset(&ctrl_msg, 0, sizeof(ctrl_msg));
+    ctrl_msg.payload = (openlcb_payload_t *)ctrl_buf;
+    ctrl_msg.payload_count = body_len;
+    ctrl_msg.source_transport = TRANSPORT_THREAD;
+    ctrl_msg.dest_transport = TRANSPORT_THREAD;
+
+    bool result = _tx_interface->transmit_thread_message(&ctrl_msg);
 
     if (result && _tx_interface->on_thread_tx) {
-        _tx_interface->on_thread_tx((openlcb_msg_t *)ctrl_buf);
+        _tx_interface->on_thread_tx(&ctrl_msg);
     }
 
     return result;
