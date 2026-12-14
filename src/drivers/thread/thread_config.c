@@ -138,6 +138,7 @@ static void _build_main_statemachine(void) {
     _main_sm.link_control_run = NULL; // TODO: wire link control
     _main_sm.get_current_tick = &OpenLcbConfig_get_global_100ms_tick;
     _main_sm.on_link_status_changed = NULL;
+    _main_sm.on_thread_address_change = _config->on_thread_address_change;
     _main_sm.openlcb_node_get_first = &OpenLcbNode_get_first;
     _main_sm.openlcb_node_get_next = &OpenLcbNode_get_next;
     _main_sm.openlcb_node_reset_state = &OpenLcbNode_reset_state;

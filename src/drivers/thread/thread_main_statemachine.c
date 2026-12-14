@@ -42,6 +42,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 #if defined(OPENLCB_COMPILE_THREAD)
 
@@ -51,6 +52,12 @@
 
 static const interface_thread_main_statemachine_t *_interface;
 static thread_main_statemachine_info_t _statemachine_info;
+
+/* Cached local node address info.  Set once when Thread login assigns an
+ * address; used to fire on_thread_address_change. */
+static node_id_t _local_node_id = {0};
+static uint16_t _local_rloc16 = 0;
+static bool _local_node_info_set = false;
 
 // =========================================================================
 // Private helpers
@@ -179,6 +186,19 @@ void *ThreadMainStatemachine_get_statemachine_info(void) {
 
     return &_statemachine_info;
 
+}
+
+void ThreadMainStatemachine_set_local_node_info(node_id_t node_id, uint16_t rloc16) {
+
+    memcpy(&_local_node_id, &node_id, 6);
+    _local_rloc16 = rloc16;
+    _local_node_info_set = true;
+
+    /* Fire the address-change callback so gateway drivers can emit AMD
+     * + Initialization Complete frames to JMRI. */
+    if (_interface && _interface->on_thread_address_change) {
+        _interface->on_thread_address_change(rloc16, node_id);
+    }
 }
 
 /** @brief Send a Thread OpenLCB message through the TX path.

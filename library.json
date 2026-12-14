@@ -24,6 +24,7 @@
         "srcFilter": [
             "+<openlcb/*.c>",
             "+<drivers/thread/*.c>",
+            "+<drivers/usb_serial/*.c>",
             "+<utilities/*.c>",
             "-<**/*_Test.*>",
             "-<test/**>"

@@ -25,6 +25,9 @@
 #include "thread_login_statemachine.h"
 #include "thread_login_message_handler.h"
 
+#include "../../openlcb/openlcb_node.h"
+#include "../../openlcb/openlcb_defines.h"
+
 /* Login state context */
 static thread_login_state_enum _login_state = THREAD_LOGIN_IDLE;
 static bool _login_link_up = false;
@@ -60,6 +63,10 @@ bool ThreadLoginStatemachine_run(void) {
          * For now, just mark as complete after a timeout or when
          * the application indicates replies are received. */
         _login_state = THREAD_LOGIN_COMPLETE;
+
+        /* Populate _completed_node from the first allocated local node so
+         * the on_login_complete callback has a valid node reference. */
+        _completed_node = OpenLcbNode_get_first(THREAD_STATEMACHINE_NODE_ENUMERATOR_KEY);
 
         /* Hand off to OpenLCB core login */
         if (_interface && _interface->on_login_complete) {

@@ -60,6 +60,12 @@ typedef struct {
     /** @brief OPTIONAL. Called when the link state changes. May be NULL. */
     void (*on_link_status_changed)(bool is_up);
 
+    /** @brief OPTIONAL. Called when the local Thread address/RLOC or Node ID
+     *  is finalized.  Fires once when the Thread login assigns an address
+     *  so gateway drivers can emit AMD + Initialization Complete frames.
+     *  May be NULL. */
+    void (*on_thread_address_change)(uint16_t rloc16, node_id_t node_id);
+
     /** @brief REQUIRED. Get the first allocated node for the given enumerator key. */
     openlcb_node_t *(*openlcb_node_get_first)(uint8_t key);
 
@@ -70,6 +76,12 @@ typedef struct {
     void (*openlcb_node_reset_state)(void);
 
 } interface_thread_main_statemachine_t;
+
+/** @brief Set the local Thread node address/RLOC16 and Node ID, and fire
+ *  on_thread_address_change if registered.  Called by the Thread login
+ *  message handler when a Verified Node ID reply establishes the local
+ *  node identity. */
+extern void ThreadMainStatemachine_set_local_node_info(node_id_t node_id, uint16_t rloc16);
 
 /** @brief Registers the dependency-injection interface for this module. */
 extern void ThreadMainStatemachine_initialize(const interface_thread_main_statemachine_t *interface);

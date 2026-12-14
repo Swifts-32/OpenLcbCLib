@@ -23,6 +23,7 @@
  */
 
 #include "thread_login_message_handler.h"
+#include "thread_main_statemachine.h"
 #include "thread_types.h"
 #include "thread_packet.h"
 
@@ -63,6 +64,10 @@ void ThreadLogin_handle_verified_node_id(node_id_t node_id, uint16_t rloc16) {
 
     /* Transition login state */
     _login_state = 2; /* WAIT_VERIFIED */
+
+    /* Notify the Thread main state machine so gateway drivers can emit
+     * AMD + Initialization Complete frames to JMRI. */
+    ThreadMainStatemachine_set_local_node_info(node_id, rloc16);
 
     /* TODO: Advance login state machine */
     /* After collecting replies for all local nodes, call on_login_complete */
