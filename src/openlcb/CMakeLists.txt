@@ -30,6 +30,7 @@ set(SOURCES
     openlcb_application_dcc_detector.c
     openlcb_application_dcc_cv.c
     openlcb_config.c
+    transport_registry.c
 
 )
 

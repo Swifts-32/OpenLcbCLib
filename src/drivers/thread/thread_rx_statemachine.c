@@ -52,8 +52,13 @@
 // Configuration constants (compile-time static allocation)
 // =========================================================================
 
-/** @brief Maximum number of concurrent multi-part message assemblies. */
+/** @brief Maximum number of concurrent multi-part message assemblies.
+ *
+ * Defaults to 8 if not defined in openlcb_user_config.h.
+ */
+#ifndef USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES
 #define USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES 8
+#endif
 
 /** @brief RX accumulation buffer size (Thread MTU + header overhead). */
 #define USER_DEFINED_THREAD_RX_ACCUMULATION_BUFFER_LEN 1500
@@ -240,12 +245,12 @@ static void _process_thread_packet(const uint8_t *packet_start, uint16_t total_l
     // Extract hop limit from Thread header (byte 4)
     uint8_t hop_limit = header[4];
 
-    // Verify CRC-16
+    // Verify CRC-16 BEFORE duplicate check - reject corrupt packets first
     if (!thread_packet_verify_crc(packet_start, total_len)) {
         return; // CRC error, silently drop
     }
 
-    // Check for duplicate sequence
+    // Check for duplicate sequence (after CRC passes)
     if (thread_is_duplicate_sequence(src_id, sequence)) {
         return; // Duplicate, silently drop
     }
@@ -375,7 +380,9 @@ void ThreadRxStatemachine_incoming_data(uint8_t *data, uint16_t len) {
     // Accumulate bytes
     for (uint16_t i = 0; i < len; i++) {
         if (_rx_count >= USER_DEFINED_THREAD_RX_ACCUMULATION_BUFFER_LEN) {
-            // Buffer overflow - reset and drop
+            // Buffer overflow - discard remaining bytes in this call,
+            // reset count, and let the next call start fresh.
+            // The RX driver should have already drained its socket.
             _rx_count = 0;
             break;
         }

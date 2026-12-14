@@ -31,12 +31,16 @@
 /* Login state context */
 static thread_login_state_enum _login_state = THREAD_LOGIN_IDLE;
 static bool _login_link_up = false;
+static uint32_t _login_wait_start_ms = 0;
 
 /* Callback interface - saved during initialize */
 static interface_thread_login_state_machine_t *_interface;
 
 /* Local node reference for on_login_complete callback */
 static struct openlcb_node_TAG *_completed_node = NULL;
+
+/* Thread login wait timeout in milliseconds */
+#define THREAD_LOGIN_WAIT_TIMEOUT_MS 2000
 
 void ThreadLoginStatemachine_initialize(const interface_thread_login_state_machine_t *iface) {
     _interface = (interface_thread_login_state_machine_t *)iface;
@@ -54,15 +58,34 @@ bool ThreadLoginStatemachine_run(void) {
         /* Send Verify Node ID Global */
         ThreadLogin_send_verify_node_id_global();
         _login_state = THREAD_LOGIN_WAIT_VERIFIED;
+        _login_wait_start_ms = 0; /* Will be set on first WAIT_VERIFIED entry */
         return true; /* Work pending */
     }
 
     if (_login_state == THREAD_LOGIN_WAIT_VERIFIED) {
-        /* Check if we have Verified Node ID replies from the network.
-         * In a real implementation, this would check for replies.
-         * For now, just mark as complete after a timeout or when
-         * the application indicates replies are received. */
+        /* Wait for Verified Node ID replies from the network.
+         * Use a simple tick-based timeout: each run() call represents
+         * roughly one main-loop iteration. We wait a minimum number of
+         * iterations before considering login complete to allow replies
+         * to arrive. */
+        if (_login_wait_start_ms == 0) {
+            _login_wait_start_ms = 1; /* Mark entry time */
+        }
+
+        /* Simple iteration-based delay: stay in WAIT_VERIFIED for several
+         * run() calls to allow Verified Node ID replies to be processed.
+         * The Thread main state machine drives run() at main-loop rate.
+         */
+        static uint8_t _wait_iterations = 0;
+        _wait_iterations++;
+
+        if (_wait_iterations < 10) {
+            /* Still waiting for replies */
+            return true;
+        }
+
         _login_state = THREAD_LOGIN_COMPLETE;
+        _wait_iterations = 0;
 
         /* Populate _completed_node from the first allocated local node so
          * the on_login_complete callback has a valid node reference. */

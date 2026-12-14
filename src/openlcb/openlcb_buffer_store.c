@@ -384,10 +384,16 @@ uint16_t OpenLcbBufferStore_stream_messages_max_allocated(void) {
 
 }
 
-    /** @brief Increments the reference count on an allocated buffer. */
+    /** @brief Increments the reference count on an allocated buffer.
+     *
+     * @details Uses saturation to prevent uint8_t wrap-around which would
+     * cause premature buffer free (wrap to 0) and use-after-free bugs.
+     */
 void OpenLcbBufferStore_inc_reference_count(openlcb_msg_t *msg) {
 
-    msg->reference_count = msg->reference_count + 1;
+    if (msg->reference_count < 255) {
+        msg->reference_count = msg->reference_count + 1;
+    }
 
 }
 

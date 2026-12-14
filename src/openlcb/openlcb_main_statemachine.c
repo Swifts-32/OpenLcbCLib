@@ -286,17 +286,28 @@ static openlcb_node_t *_find_local_sender(const openlcb_msg_t *msg) {
 static bool _send_to_transport(openlcb_msg_t *msg) {
 
     // Use the transport registry to send the message based on dest_transport
+    bool sent_via_registry = false;
     if (msg->dest_transport != TRANSPORT_MAX) {
         // Send to a specific transport
-        if (!TransportRegistry_send(msg->dest_transport, msg)) {
+        if (TransportRegistry_send(msg->dest_transport, msg)) {
+            sent_via_registry = true;
+        } else {
             // Fall back to broadcasting if the specific transport failed
             uint8_t sent = TransportRegistry_broadcast(msg, TRANSPORT_MAX);
-            (void)sent;
+            if (sent > 0)
+                sent_via_registry = true;
         }
     } else {
         // No specific destination - broadcast to all transports
         uint8_t sent = TransportRegistry_broadcast(msg, TRANSPORT_MAX);
-        (void)sent;
+        if (sent > 0)
+            sent_via_registry = true;
+    }
+
+    // Fall back to the interface send callback when no transport was available
+    if (!sent_via_registry && _interface->send_openlcb_msg) {
+        _interface->send_openlcb_msg(msg);
+        sent_via_registry = true;
     }
 
     // Datagram sent tracking
@@ -1819,6 +1830,17 @@ bool OpenLcbMainStatemachine_send_with_sibling_dispatch(openlcb_msg_t *msg) {
     openlcb_msg_t *copy = _copy_to_buffer_store(msg);
 
     if (!copy) {
+
+        _application_send_queue_overflow_count++;
+
+        return false;
+
+    }
+
+    /* Queue-full check: refuse to overwrite unprocessed messages. */
+    if (_application_send_queue_count >= LEN_MESSAGE_BUFFER) {
+
+        _release_to_buffer_store(copy);
 
         _application_send_queue_overflow_count++;
 

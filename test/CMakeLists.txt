@@ -25,8 +25,8 @@ FetchContent_MakeAvailable(googletest)
 
 # Compile flags.
 add_compile_options(
-    -fPIC -g -O0 -Wall -Werror --coverage -DGTEST -D__psv__=
-    -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -Wno-attributes -D_GNU_SOURCE
+    -fPIC -g -O1 -Wall -Werror --coverage -DGTEST -D__psv__=
+    -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -Wno-attributes -D_GNU_SOURCE -Wno-stringop-overflow
 )
 # Compile flags. The "sys_common.h" include from the mla library makes an
 # improper definition of uintptr_t. This suppresses that include and works

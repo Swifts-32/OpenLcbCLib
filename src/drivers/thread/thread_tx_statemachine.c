@@ -29,7 +29,6 @@
 #include <stdint.h>
 #include <string.h>
 
-static uint8_t _tx_buffer[1300]; /* THREAD_PACKET_HEADER_LEN + THREAD_MAX_PAYLOAD_LEN */
 static bool _tx_buffer_busy = false;
 static const interface_thread_tx_statemachine_t *_tx_interface;
 
@@ -39,58 +38,49 @@ void ThreadTxStatemachine_initialize(const interface_thread_tx_statemachine_t *i
 }
 
 bool ThreadTxStatemachine_send_openlcb_message(openlcb_msg_t *msg) {
+    if (!msg)
+        return false;
+
     if (_tx_buffer_busy)
         return false;
 
     if (!_tx_interface || !_tx_interface->is_thread_tx_buffer_clear())
         return false;
 
-    _tx_buffer_busy = true;
-
-    /* Determine if we need to fragment */
-    uint16_t payload_len = msg->payload_count;
+    /* Reject payloads that exceed the Thread maximum payload size.
+     * The buffer pool limits messages to LEN_MESSAGE_BYTES_WORKER
+     * (256 bytes) which is below THREAD_MAX_PAYLOAD_LEN (1200 bytes),
+     * so this is mainly a safety guard. */
     uint16_t header_len = THREAD_PACKET_HEADER_LEN;
-    uint16_t total_len = header_len + payload_len;
+    uint16_t total_len = header_len + msg->payload_count;
 
     if (total_len > THREAD_MAX_PAYLOAD_LEN + THREAD_PACKET_HEADER_LEN) {
-        /* Need to fragment - send first fragment now, rest later */
-        uint8_t flags = 0x20; /* FIRST_FRAG */
-        if (payload_len > THREAD_MAX_PAYLOAD_LEN) {
-            /* Will have more fragments */
-        }
-
-        /* Build header */
-        thread_packet_init_header(_tx_buffer, flags, msg->mti, msg->hop_limit,
-                                  msg->source_id, msg->dest_id,
-                                  THREAD_MAX_PAYLOAD_LEN, thread_increment_sequence(msg->source_id));
-
-        /* Copy first chunk of payload */
-        memcpy(_tx_buffer + header_len, msg->payload, THREAD_MAX_PAYLOAD_LEN);
-
-        /* Transmit first fragment */
-        bool result = _tx_interface->transmit_thread_message(msg);
-
-        _tx_buffer_busy = false;
-        return result;
+        return false;
     }
 
-    /* No fragmentation needed - single frame */
-    uint8_t flags = 0;
-    if (msg->dest_id == 0)
-        flags |= 0x08; /* MULTICAST */
-    if (msg->hop_limit < 15)
-        flags |= 0x01; /* hop limit changed */
+    /* Assign a sequence number for duplicate detection on receive.
+     * The driver builds the complete Thread packet including header,
+     * payload, sequence number, and CRC. The statemachine only manages
+     * transmit buffer availability and sequence assignment. */
+    msg->sequence = thread_increment_sequence(msg->source_id);
 
-    thread_packet_init_header(_tx_buffer, flags, msg->mti, msg->hop_limit,
-                              msg->source_id, msg->dest_id,
-                                  payload_len, thread_increment_sequence(msg->source_id));
-
-    memcpy(_tx_buffer + header_len, msg->payload, payload_len);
-
+    _tx_buffer_busy = true;
     bool result = _tx_interface->transmit_thread_message(msg);
-
     _tx_buffer_busy = false;
+
     return result;
+}
+
+/** @brief Run fragment continuation (placeholder for future multi-fragment support).
+ *
+ * Currently no-op since the buffer pool limits payloads to
+ * LEN_MESSAGE_BYTES_WORKER (256 bytes), which fits in one Thread packet.
+ * When larger buffers are supported, this will drive remaining fragment sends.
+ *
+ * @return false (no fragments pending)
+ */
+bool ThreadTxStatemachine_run_fragments(void) {
+    return false;
 }
 
 bool ThreadTxStatemachine_send_link_control(uint16_t flags, const uint8_t *body, uint16_t body_len) {

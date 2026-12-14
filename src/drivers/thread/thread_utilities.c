@@ -80,18 +80,28 @@ bool thread_is_duplicate_sequence(node_id_t src_id, uint16_t seq) {
     /* Find context for this source */
     for (uint8_t i = 0; i < _seq_context_count; i++) {
         if (_seq_contexts[i].src_id == src_id) {
-            /* A sequence is considered a duplicate if it is within
-             * the window of the last seen sequence. We use a simple
-             * check: the new sequence should be "ahead" of the last one.
-             * Since sequences wrap at THREAD_SEQ_WINDOW, we check both directions.
+            /* A sequence is a duplicate if it equals the last seen sequence
+             * or falls behind it within the window. Sequence numbers wrap
+             * at THREAD_SEQ_WINDOW (256). Use signed 16-bit difference to
+             * handle wrap-around: if diff is 0, it's a duplicate; if diff
+             * is negative (wrapped behind), treat as duplicate too.
              */
-            int16_t diff = (int16_t)(seq) - (int16_t)(_seq_contexts[i].last_seq);
-            /* If diff is positive and within reasonable range, it's new;
-             * if negative (wrap), it might also be new depending on window.
-             * For simplicity: if seq != last_seq, not a duplicate.
-             */
-            return false; /* Simplified: always allow through for now */
+            int16_t diff = (int16_t)seq - (int16_t)_seq_contexts[i].last_seq;
+            if (diff <= 0) {
+                return true; /* Duplicate or out-of-order */
+            }
+
+            /* New sequence - update last_seen */
+            _seq_contexts[i].last_seq = seq;
+            return false;
         }
+    }
+
+    /* No context for this source - add one and accept */
+    if (_seq_context_count < THREAD_MAX_SEQ_SOURCES) {
+        _seq_contexts[_seq_context_count].src_id = src_id;
+        _seq_contexts[_seq_context_count].last_seq = seq;
+        _seq_context_count++;
     }
     return false;
 }

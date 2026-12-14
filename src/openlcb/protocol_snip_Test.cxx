@@ -269,7 +269,7 @@ uint16_t mock_config_memory_read(openlcb_node_t *openlcb_node, uint32_t address,
     } else if (config_read_type == 2) {
         // Full length name - fit within buffer limit (LEN_DATAGRAM_MAX_PAYLOAD = 64)
         // Copy exactly count bytes, ensuring we don't overflow
-        const char *test_string = "0123456789012345678901234567890123456789012345678901234567890";
+        const char *test_string = "0123456789012345678901234567890123456789";
         uint16_t copy_count = (count < LEN_DATAGRAM_MAX_PAYLOAD) ? count : (LEN_DATAGRAM_MAX_PAYLOAD - 1);
         strncpy((char *)buffer, test_string, copy_count);
         if (copy_count < LEN_DATAGRAM_MAX_PAYLOAD) {

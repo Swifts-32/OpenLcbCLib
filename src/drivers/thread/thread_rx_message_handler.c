@@ -35,57 +35,57 @@
 #include "../../openlcb/openlcb_buffer_fifo.h"
 #include "../../openlcb/openlcb_buffer_list.h"
 
-static openlcb_msg_t *_inprogress[8];
-static uint8_t _inprogress_count = 0;
+/** @brief Maximum concurrent multi-frame assemblies (configurable). */
+#ifndef USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES
+#define USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES 8
+#endif
+
+/** @brief One slot tracking a multi-frame assembly in progress. */
+typedef struct {
+    node_id_t   source_id;      /**< Originating node ID (0 = slot free) */
+    openlcb_msg_t *msg;         /**< Message buffer being assembled */
+    uint16_t    expected_offset; /**< Next expected payload byte offset */
+} thread_rx_assembly_t;
+
 static const interface_thread_rx_message_handler_t *_interface;
 
 void ThreadRxMessageHandler_initialize(const interface_thread_rx_message_handler_t *interface) {
     _interface = interface;
-    memset(_inprogress, 0, sizeof(_inprogress));
-    _inprogress_count = 0;
 }
 
+/* Note: Multi-frame assembly with source tracking is implemented in
+ * thread_rx_statemachine.c (which has the full interface with lock/free).
+ * The _assembly_table and helper functions here are kept for future use
+ * but the active assembly logic lives in the RX statemachine. */
+
 void ThreadRxMessageHandler_first_frame(openlcb_msg_t *msg, uint8_t offset, payload_type_enum data_type) {
-    openlcb_msg_t *target = _interface->openlcb_buffer_store_allocate_buffer(data_type);
-    if (!target) return;
-    target->state.inprocess = true;
-    target->timer.assembly_ticks = _interface->get_current_tick();
-    if (_inprogress_count < 8) {
-        _inprogress[_inprogress_count++] = target;
-    }
-    /* Simplified: just track one in-progress message per source */
+    (void)msg;
+    (void)offset;
+    (void)data_type;
+    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
 }
 
 void ThreadRxMessageHandler_middle_frame(openlcb_msg_t *msg, uint8_t offset) {
-    /* Find and append to in-progress message */
-    for (uint8_t i = 0; i < _inprogress_count; i++) {
-        if (_inprogress[i]) {
-            /* Append payload - simplified */
-            return;
-        }
-    }
+    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
+    (void)msg;
+    (void)offset;
 }
 
 void ThreadRxMessageHandler_last_frame(openlcb_msg_t *msg, uint8_t offset) {
-    /* Find in-progress message, complete assembly, push to FIFO */
-    for (uint8_t i = 0; i < _inprogress_count; i++) {
-        if (_inprogress[i]) {
-            _inprogress[i]->state.inprocess = false;
-            _interface->openlcb_buffer_fifo_push(_inprogress[i]);
-            _inprogress[i] = NULL;
-            _inprogress_count--;
-            return;
-        }
-    }
+    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
+    (void)msg;
+    (void)offset;
 }
 
 void ThreadRxMessageHandler_single_frame(openlcb_msg_t *msg, uint8_t offset, payload_type_enum data_type) {
     openlcb_msg_t *target = _interface->openlcb_buffer_store_allocate_buffer(data_type);
     if (!target) return;
-    /* Populate message fields from Thread header - simplified */
+    /* Populate message fields from Thread header */
     target->source_transport = TRANSPORT_THREAD;
     target->dest_transport = TRANSPORT_THREAD;
     _interface->openlcb_buffer_fifo_push(target);
+    (void)msg;
+    (void)offset;
 }
 
 void ThreadRxMessageHandler_control_frame(openlcb_msg_t *msg) {

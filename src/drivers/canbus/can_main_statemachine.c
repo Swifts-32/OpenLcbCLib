@@ -93,6 +93,12 @@ void CanMainStatemachine_initialize(const interface_can_main_statemachine_t *int
     _can_statemachine_info.enumerating = false;
     _can_statemachine_info.outgoing_can_msg = NULL;
 
+    // Register lock callbacks with buffer list so check_timeouts() is
+    // thread-safe regardless of caller context.
+    OpenLcbBufferList_set_lock_callbacks(
+        _interface->lock_shared_resources,
+        _interface->unlock_shared_resources);
+
 }
 
     /**
@@ -487,9 +493,9 @@ void CanMainStatemachine_send_global_alias_enquiry(void) {
      */
 void CanMainStatemachine_run(void) {
 
-    _interface->lock_shared_resources();
+    // OpenLcbBufferList_check_timeouts() acquires the shared resource lock
+    // internally via callbacks registered at initialization.
     OpenLcbBufferList_check_timeouts(_interface->get_current_tick());
-    _interface->unlock_shared_resources();
 
     // Unconditional — runs every call so rate-limiting and stale timeouts
     // advance reliably regardless of outgoing message traffic.
@@ -505,13 +511,15 @@ void CanMainStatemachine_run(void) {
 
     }
 
-    if (_interface->handle_outgoing_can_message()) {
+    // Login frames (CID/RID/AMD) have priority over normal outgoing messages
+    // to ensure node initialization completes even under heavy traffic load.
+    if (_interface->handle_login_outgoing_can_message()) {
 
         return;
 
     }
 
-    if (_interface->handle_login_outgoing_can_message()) {
+    if (_interface->handle_outgoing_can_message()) {
 
         return;
 

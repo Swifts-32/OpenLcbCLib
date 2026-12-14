@@ -140,6 +140,18 @@ static bool _gateway_active = false;
 
 static transport_interface_t _usb_iface;
 
+static openlcb_msg_t *_alloc(payload_type_enum type) {
+    if (_interface && _interface->allocate_buffer)
+        return _interface->allocate_buffer(type);
+    return NULL;
+}
+
+static openlcb_msg_t *_push(openlcb_msg_t *msg) {
+    if (_interface && _interface->push_to_fifo)
+        return _interface->push_to_fifo(msg);
+    return msg;
+}
+
 static void _lock(void) {
     if (_interface && _interface->lock_shared_resources)
         _interface->lock_shared_resources();
@@ -150,22 +162,7 @@ static void _unlock(void) {
         _interface->unlock_shared_resources();
 }
 
-static openlcb_msg_t *_alloc(payload_type_enum type) {
-    if (_interface && _interface->allocate_buffer)
-        return _interface->allocate_buffer(type);
-    return NULL;
-}
 
-static void _free(openlcb_msg_t *msg) {
-    if (_interface && _interface->free_buffer)
-        _interface->free_buffer(msg);
-}
-
-static openlcb_msg_t *_push(openlcb_msg_t *msg) {
-    if (_interface && _interface->push_to_fifo)
-        return _interface->push_to_fifo(msg);
-    return msg;
-}
 
 static bool _usb_send_openlcb_msg(openlcb_msg_t *msg) {
 #if ENABLE_DEBUG_TEXT_LOGS
@@ -216,27 +213,23 @@ static bool _send_initialization_complete(node_id_t node_id, uint16_t alias) {
     if (!_gateway_active || node_id == 0)
         return false;
 
-    openlcb_msg_t *msg = _alloc(BASIC);
+    openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
     if (!msg)
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
-        Serial.println("[USB-GW] _send_initialization_complete: _alloc(BASIC) failed");
+        Serial.println("[USB-GW] _send_initialization_complete: allocate_buffer(BASIC) failed");
 #endif
 #endif
         return false;
 
-    memset(msg, 0, sizeof(*msg));
     msg->mti = MTI_INITIALIZATION_COMPLETE;
     msg->source_id = node_id;
     msg->source_alias = alias;
     msg->dest_id = 0;
     msg->dest_alias = 0;
     msg->payload_count = 0;
-    msg->payload = NULL;
     msg->payload_type = BASIC;
     msg->hop_limit = 15;
-    msg->reference_count = 1;
-    msg->state.allocated = true;
 
     bool ok = _usb_send_openlcb_msg(msg);
 
@@ -245,7 +238,7 @@ static bool _send_initialization_complete(node_id_t node_id, uint16_t alias) {
     Serial.printf("[USB-GW] _send_initialization_complete: send result=%d\n", ok ? 1 : 0);
 #endif
 #endif
-    _free(msg);
+    OpenLcbBufferStore_free_buffer(msg);
     return ok;
 }
 

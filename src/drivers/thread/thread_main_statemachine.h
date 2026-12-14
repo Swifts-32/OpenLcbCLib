@@ -99,7 +99,7 @@ extern uint8_t ThreadMainStatemachine_get_link_state(void);
 extern bool ThreadMainStatemachine_run(void);
 
 /** @brief Returns a pointer to the internal statemachine context. */
-extern void *ThreadMainStatemachine_get_statemachine_info(void);
+extern thread_main_statemachine_info_t *ThreadMainStatemachine_get_statemachine_info(void);
 
 #ifdef __cplusplus
 extern "C" {

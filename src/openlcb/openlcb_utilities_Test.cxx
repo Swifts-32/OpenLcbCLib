@@ -416,14 +416,14 @@ TEST(OpenLcbUtilities, copy_string_to_openlcb_payload)
         // returns the bytes written, including the null
         EXPECT_EQ(OpenLcbUtilities_copy_string_to_openlcb_payload(openlcb_msg, test_str, 0), strlen(test_str) + 1);
 
-        for (int i = 0; i < strlen(test_str); i++)
+        for (int i = 0; i < (int)strlen(test_str); i++)
         {
 
             EXPECT_TRUE(*openlcb_msg->payload[i] == test_str[i]);
         }
 
         // Check for the null
-        EXPECT_TRUE(*openlcb_msg->payload[strlen(test_str)] == 0x00);
+        EXPECT_TRUE(*openlcb_msg->payload[(int)strlen(test_str)] == 0x00);
 
         EXPECT_EQ(openlcb_msg->payload_count, strlen(test_str) + 1);
 
@@ -437,7 +437,7 @@ TEST(OpenLcbUtilities, copy_string_to_openlcb_payload)
         EXPECT_TRUE(*openlcb_msg->payload[2] == 's');
         EXPECT_TRUE(*openlcb_msg->payload[3] == 't');
 
-        for (int i = 0; i < strlen(test_str); i++)
+        for (int i = 0; i < (int)strlen(test_str); i++)
         {
 
             EXPECT_TRUE(*openlcb_msg->payload[i + 4] == test_str[i]);

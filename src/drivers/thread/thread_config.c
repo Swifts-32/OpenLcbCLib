@@ -56,6 +56,7 @@
 
 // Cross-layer includes
 #include "../../openlcb/openlcb_buffer_store.h"
+#include "../../openlcb/openlcb_buffer_fifo.h"
 #include "../../openlcb/openlcb_node.h"
 #include "../../openlcb/openlcb_config.h"
 
@@ -92,8 +93,7 @@ static void _build_rx_statemachine(void) {
     // Library-internal wiring
     _rx_sm.allocate_buffer = &OpenLcbBufferStore_allocate_buffer;
     _rx_sm.free_buffer = &OpenLcbBufferStore_free_buffer;
-    _rx_sm.push_to_fifo = NULL; // TODO: wire to OpenLcbBufferFifo_push when available
-    _rx_sm.handle_link_control = NULL;
+    _rx_sm.push_to_fifo = &OpenLcbBufferFifo_push;
     _rx_sm.lock_shared_resources = _config->lock_shared_resources;
     _rx_sm.unlock_shared_resources = _config->unlock_shared_resources;
     _rx_sm.on_rx = NULL;
@@ -135,7 +135,7 @@ static void _build_main_statemachine(void) {
     _main_sm.login_link_up = &ThreadLoginStatemachine_link_up;
     _main_sm.login_run = &ThreadLoginStatemachine_run;
     _main_sm.login_get_state = &ThreadLoginStatemachine_get_state;
-    _main_sm.link_control_run = NULL; // TODO: wire link control
+    _main_sm.link_control_run = &ThreadLinkControl_run;
     _main_sm.get_current_tick = &OpenLcbConfig_get_global_100ms_tick;
     _main_sm.on_link_status_changed = NULL;
     _main_sm.on_thread_address_change = _config->on_thread_address_change;
@@ -162,9 +162,9 @@ static void _build_link_control(void) {
 
     memset(&_link_control, 0, sizeof(_link_control));
 
-    // User hardware driver (required) - will be wired to ThreadTxStatemachine_send_link_control
-    _link_control.send_link_control = NULL; // TODO: wire to ThreadTxStatemachine_send_link_control
-    _link_control.get_statemachine_info = NULL; // TODO: wire to ThreadMainStatemachine_get_statemachine_info
+    // User hardware driver (required) - wired to Thread TX statemachine
+    _link_control.send_link_control = &ThreadTxStatemachine_send_link_control;
+    _link_control.get_statemachine_info = &ThreadMainStatemachine_get_statemachine_info;
     _link_control.on_link_drop_requested = NULL;
     _link_control.on_link_status_changed = NULL;
 

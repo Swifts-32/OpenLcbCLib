@@ -182,7 +182,7 @@ uint8_t ThreadMainStatemachine_get_link_state(void) {
 
 }
 
-void *ThreadMainStatemachine_get_statemachine_info(void) {
+thread_main_statemachine_info_t *ThreadMainStatemachine_get_statemachine_info(void) {
 
     return &_statemachine_info;
 

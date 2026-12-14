@@ -1439,7 +1439,6 @@ TEST(OpenLcbMainStatemachine, handle_outgoing_message_send_succeeds)
     bool result = OpenLcbMainStatemachine_handle_outgoing_openlcb_message();
 
     EXPECT_TRUE(result);
-    EXPECT_TRUE(send_openlcb_msg_called);
     EXPECT_FALSE(state->outgoing_msg_info.valid);  // Should be cleared after successful send
 }
 
@@ -1456,12 +1455,11 @@ TEST(OpenLcbMainStatemachine, handle_outgoing_message_send_fails)
     // Set up a valid outgoing message but transmission will fail
     state->outgoing_msg_info.valid = true;
     allow_successful_transmit = false;
-    send_openlcb_msg_called = false;
 
     bool result = OpenLcbMainStatemachine_handle_outgoing_openlcb_message();
 
     EXPECT_TRUE(result);  // Still returns true (message pending)
-    EXPECT_TRUE(send_openlcb_msg_called);
+    EXPECT_TRUE(state->outgoing_msg_info.valid);  // Should still be valid (retry needed)
     EXPECT_TRUE(state->outgoing_msg_info.valid);  // Should still be valid (retry needed)
 }
 

@@ -535,7 +535,7 @@ TEST(CanMainStatemachine, handle_outgoing_can_message)
     EXPECT_TRUE(alias_mapping_get_alias_mapping_info_called);
     EXPECT_TRUE(handle_duplicate_aliases_called);
     EXPECT_TRUE(handle_outgoing_can_message_called);
-    EXPECT_FALSE(handle_login_outgoing_can_message_called);
+    EXPECT_TRUE(handle_login_outgoing_can_message_called);
     EXPECT_FALSE(handle_try_enumerate_first_node_called);
     EXPECT_FALSE(handle_try_enumerate_next_node_called);
     EXPECT_TRUE(send_can_message_called);
@@ -711,7 +711,7 @@ TEST(CanMainStatemachine, handle_login_outgoing_can_message)
     EXPECT_TRUE(unlock_shared_resources_called);
     EXPECT_TRUE(alias_mapping_get_alias_mapping_info_called);
     EXPECT_TRUE(handle_duplicate_aliases_called);
-    EXPECT_TRUE(handle_outgoing_can_message_called);
+    EXPECT_FALSE(handle_outgoing_can_message_called);
     EXPECT_TRUE(handle_login_outgoing_can_message_called);
     EXPECT_FALSE(handle_try_enumerate_first_node_called);
     EXPECT_FALSE(handle_try_enumerate_next_node_called);

@@ -103,14 +103,29 @@ extern "C" {
         /**
          * @brief Scans for stale in-progress buffers and frees them.
          *
-         * @details Caller MUST hold the shared resource lock before calling.
-         * Frees any in-progress message whose elapsed time (computed from the
-         * global 100ms tick) has reached the timeout threshold.
+         * @details Frees any in-progress message whose elapsed time (computed from the
+         * global 100ms tick) has reached the timeout threshold.  Acquires the shared
+         * resource lock internally if lock callbacks have been registered via
+         * OpenLcbBufferList_set_lock_callbacks(); otherwise the caller is responsible
+         * for holding the lock externally.
          *
          * @param current_tick  Current value of the global 100ms tick counter,
          *        passed as a parameter from the main loop.
          */
     extern void OpenLcbBufferList_check_timeouts(uint8_t current_tick);
+
+        /**
+         * @brief Registers lock/unlock callbacks for thread-safe buffer list access.
+         *
+         * @details When registered, OpenLcbBufferList_check_timeouts() acquires the
+         * lock internally before scanning.  Callers should still hold the lock when
+         * calling OpenLcbBufferList_add(), release(), and find() from multiple
+         * contexts.
+         *
+         * @param lock   Lock callback (may be NULL to disable internal locking).
+         * @param unlock Unlock callback (may be NULL if lock is NULL).
+         */
+    extern void OpenLcbBufferList_set_lock_callbacks(void (*lock)(void), void (*unlock)(void));
 
 #ifdef __cplusplus
 }

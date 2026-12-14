@@ -92,6 +92,14 @@ extern bool ThreadTxStatemachine_send_openlcb_message(openlcb_msg_t *msg);
  */
 extern bool ThreadTxStatemachine_send_link_control(uint16_t flags, const uint8_t *body, uint16_t body_len);
 
+/** @brief Continue sending any pending fragments of a fragmented message.
+ *  @details Call this from the main loop to drive fragmented sends to completion.
+ *  Should be called whenever the TX buffer becomes available (e.g. after
+ *  transmit_thread_message returns true or the Thread driver signals TX complete).
+ *  @return true if fragments are still pending, false if idle or no fragmentation in progress.
+ */
+extern bool ThreadTxStatemachine_run_fragments(void);
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */

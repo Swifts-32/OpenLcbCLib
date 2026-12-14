@@ -50,6 +50,12 @@
 /** @brief Static array of message pointers for the list */
 static openlcb_msg_t *_openlcb_msg_buffer_list[LEN_MESSAGE_BUFFER];
 
+    /** @brief Optional lock callback for thread-safe access. */
+static void (*_lock_shared_resources)(void) = NULL;
+
+    /** @brief Optional unlock callback for thread-safe access. */
+static void (*_unlock_shared_resources)(void) = NULL;
+
     /**
     * @brief Initializes the buffer list.
     *
@@ -202,6 +208,11 @@ bool OpenLcbBufferList_is_empty(void) {
 
 void OpenLcbBufferList_check_timeouts(uint8_t current_tick) {
 
+    /* Acquire lock if callbacks registered, otherwise caller must hold lock externally. */
+    if (_lock_shared_resources) {
+        _lock_shared_resources();
+    }
+
     for (int i = 0; i < LEN_MESSAGE_BUFFER; i++) {
 
         openlcb_msg_t *msg = _openlcb_msg_buffer_list[i];
@@ -220,5 +231,16 @@ void OpenLcbBufferList_check_timeouts(uint8_t current_tick) {
         }
 
     }
+
+    if (_unlock_shared_resources) {
+        _unlock_shared_resources();
+    }
+
+}
+
+void OpenLcbBufferList_set_lock_callbacks(void (*lock)(void), void (*unlock)(void)) {
+
+    _lock_shared_resources = lock;
+    _unlock_shared_resources = unlock;
 
 }

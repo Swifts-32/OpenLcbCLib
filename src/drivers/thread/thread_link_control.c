@@ -136,7 +136,17 @@ bool ThreadLinkControl_run(thread_main_statemachine_info_t *info) {
         return false;
     }
 
-    if (info->pending_status_reply) {
+    bool busy = false;
+
+    /* Copy pending flags to local variables. Both ThreadLinkControl_handle()
+     * (RX path, called from ThreadRxStatemachine_incoming_data) and this
+     * function run in the cooperative main loop context. The local copies
+     * ensure we act on a consistent snapshot even if an interrupt preempts
+     * between the read and the clear. */
+    bool pending_status = info->pending_status_reply;
+    bool pending_drop = info->pending_drop_reply;
+
+    if (pending_status) {
 
         uint8_t reply_body[2];
         reply_body[0] = (uint8_t)(TCP_LINK_CONTROL_STATUS_REPLY >> 8);
@@ -146,9 +156,10 @@ bool ThreadLinkControl_run(thread_main_statemachine_info_t *info) {
 
             info->pending_status_reply = 0;
         }
+        busy = true;
     }
 
-    if (info->pending_drop_reply) {
+    if (pending_drop) {
 
         uint8_t reply_body[2];
         reply_body[0] = (uint8_t)(TCP_LINK_CONTROL_DROP_REPLY >> 8);
@@ -163,9 +174,10 @@ bool ThreadLinkControl_run(thread_main_statemachine_info_t *info) {
                 _interface->on_link_drop_requested();
             }
         }
+        busy = true;
     }
 
-    return info->pending_status_reply || info->pending_drop_reply;
+    return busy;
 }
 
 bool ThreadLinkControl_send_status_request(void) {

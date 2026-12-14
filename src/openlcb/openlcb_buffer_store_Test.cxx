@@ -708,23 +708,24 @@ TEST(OpenLcbBufferStore, mixed_allocation)
     openlcb_msg_t *stream = nullptr;
 
     // Allocate one of each type (if available)
-    if (USER_DEFINED_BASIC_BUFFER_DEPTH > 0)
+    if (USER_DEFINED_BASIC_BUFFER_DEPTH > 0) {
         basic = OpenLcbBufferStore_allocate_buffer(BASIC);
-    
-    if (USER_DEFINED_DATAGRAM_BUFFER_DEPTH > 0)
+    }
+    if (USER_DEFINED_DATAGRAM_BUFFER_DEPTH > 0) {
         datagram = OpenLcbBufferStore_allocate_buffer(DATAGRAM);
-    
-    if (USER_DEFINED_SNIP_BUFFER_DEPTH > 0)
+    }
+    if (USER_DEFINED_SNIP_BUFFER_DEPTH > 0) {
         snip = OpenLcbBufferStore_allocate_buffer(SNIP);
-    
-    if (USER_DEFINED_STREAM_BUFFER_DEPTH > 0)
+    }
+    if (USER_DEFINED_STREAM_BUFFER_DEPTH > 0) {
         stream = OpenLcbBufferStore_allocate_buffer(STREAM);
+    }
 
     // Verify each type shows 1 allocated
-    if (basic) EXPECT_EQ(OpenLcbBufferStore_basic_messages_allocated(), 1);
-    if (datagram) EXPECT_EQ(OpenLcbBufferStore_datagram_messages_allocated(), 1);
-    if (snip) EXPECT_EQ(OpenLcbBufferStore_snip_messages_allocated(), 1);
-    if (stream) EXPECT_EQ(OpenLcbBufferStore_stream_messages_allocated(), 1);
+    if (basic) { EXPECT_EQ(OpenLcbBufferStore_basic_messages_allocated(), 1); }
+    if (datagram) { EXPECT_EQ(OpenLcbBufferStore_datagram_messages_allocated(), 1); }
+    if (snip) { EXPECT_EQ(OpenLcbBufferStore_snip_messages_allocated(), 1); }
+    if (stream) { EXPECT_EQ(OpenLcbBufferStore_stream_messages_allocated(), 1); }
 
     // Free in different order than allocated
     if (snip) OpenLcbBufferStore_free_buffer(snip);

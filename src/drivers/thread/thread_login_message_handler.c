@@ -30,6 +30,11 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../../openlcb/openlcb_buffer_store.h"
+#include "../../openlcb/openlcb_defines.h"
+#include "../../openlcb/openlcb_transport.h"
+#include "../../openlcb/transport_registry.h"
+
 /* Login state tracking */
 static uint8_t _login_state = 0; /* 0=IDLE, 1=SENT_VERIFY_GLOBAL, 2=WAIT_VERIFIED */
 static node_id_t _local_node_id = 0;
@@ -42,18 +47,30 @@ void ThreadLoginMessageHandler_initialize(const interface_thread_login_message_h
 }
 
 void ThreadLogin_send_verify_node_id_global(void) {
-    /* Build a Verify Node ID Global Thread packet */
-    uint8_t header[THREAD_PACKET_HEADER_LEN];
+    /* Allocate a BASIC buffer for the Verify Node ID Global message */
+    openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
+    if (!msg)
+        return;
 
-    /* Flags: reliable (addressed), multicast */
-    uint8_t flags = THREAD_FLAG_MULTICAST; /* 0x08 */
+    /* Build the OpenLCB message */
+    msg->mti = MTI_VERIFY_NODE_ID_GLOBAL;
+    msg->source_id = 0;          /* Global request - no specific source */
+    msg->source_alias = 0;
+    msg->dest_id = 0;            /* Global/ multicast */
+    msg->dest_alias = 0;
+    msg->payload_count = 0;
+    msg->payload_type = BASIC;
+    msg->hop_limit = THREAD_DEFAULT_HOP_LIMIT;
+    msg->source_transport = TRANSPORT_THREAD;
+    msg->dest_transport = TRANSPORT_THREAD;
+    msg->sequence = 0;
 
-    thread_packet_init_header(header, flags, THREAD_MTI_VERIFY_NODE_ID_GLOBAL,
-                              THREAD_DEFAULT_HOP_LIMIT, 0, 0, 0, 0);
+    /* Send via the Thread transport */
+    if (!TransportRegistry_send(TRANSPORT_THREAD, msg)) {
+        OpenLcbBufferStore_free_buffer(msg);
+    }
 
-    /* Send as multicast - the Thread stack/network handles delivery */
-    /* TODO: Call interface->send_verify_node_id_global() */
-    /* For now, just mark state */
+    /* Mark state */
     _login_state = 1; /* SENT_VERIFY_GLOBAL */
 }
 
@@ -69,7 +86,6 @@ void ThreadLogin_handle_verified_node_id(node_id_t node_id, uint16_t rloc16) {
      * AMD + Initialization Complete frames to JMRI. */
     ThreadMainStatemachine_set_local_node_info(node_id, rloc16);
 
-    /* TODO: Advance login state machine */
     /* After collecting replies for all local nodes, call on_login_complete */
 }
 
