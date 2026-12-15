@@ -43,26 +43,32 @@
 #include "../../openlcb/openlcb_defines.h"
 #include "../../openlcb/openlcb_types.h"
 
-#ifdef __has_include
-  #if __has_include("can_user_config.h")
-  #include "can_user_config.h"
-  #elif __has_include("../../can_user_config.h")
-  #include "../../can_user_config.h"
-  #elif __has_include("../../../can_user_config.h")
-  #include "../../../can_user_config.h"
-  #elif __has_include("../../../../can_user_config.h")
-  #include "../../../../can_user_config.h"
+#ifdef OPENLCB_COMPILE_CAN
+  #ifdef __has_include
+    #if __has_include("can_user_config.h")
+      #include "can_user_config.h"
+    #elif __has_include("../../can_user_config.h")
+      #include "../../can_user_config.h"
+    #elif __has_include("../../../can_user_config.h")
+      #include "../../../can_user_config.h"
+    #elif __has_include("../../../../can_user_config.h")
+      #include "../../../../can_user_config.h"
+    #else
+    #error "can_user_config.h not found. Copy templates/canbus/can_user_config.h to your project include path."
+    #endif
   #else
-  #error "can_user_config.h not found. Copy templates/canbus/can_user_config.h to your project include path."
+    // Compiler does not support __has_include (e.g. XC16).  Relies on the -I
+    // include path to find can_user_config.h.  Add the directory containing
+    // the file to the compiler's include search path, for example:
+    //   -I"path/to/project_root"
+    #include "can_user_config.h"
   #endif
 #else
-  // Compiler does not support __has_include (e.g. XC16).  Relies on the -I
-  // include path to find can_user_config.h.  Add the directory containing
-  // the file to the compiler's include search path, for example:
-  //   -I"path/to/project_root"
-  #include "can_user_config.h"
-#endif
+  // CAN is not compiled; can_user_config.h is not needed
+  // (it would only be required for CAN bus driver configuration).
+#endif /* OPENLCB_COMPILE_CAN */
 
+#include "../../openlcb/openlcb_defines.h"
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
