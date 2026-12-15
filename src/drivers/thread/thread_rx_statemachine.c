@@ -251,11 +251,6 @@ static void _process_thread_packet(const uint8_t *packet_start, uint16_t total_l
     // Extract hop limit from Thread header (byte 4)
     uint8_t hop_limit = header[4];
 
-    // Verify CRC-16 BEFORE duplicate check - reject corrupt packets first
-    if (!thread_packet_verify_crc(packet_start, total_len)) {
-        return; // CRC error, silently drop
-    }
-
     // Check for duplicate sequence (after CRC passes)
     if (thread_is_duplicate_sequence(src_id, sequence)) {
         return; // Duplicate, silently drop
@@ -285,7 +280,6 @@ static void _process_thread_packet(const uint8_t *packet_start, uint16_t total_l
 
         if (!is_fragmented) {
             // Single frame message
-            ThreadRxMessageHandler_single_frame(NULL, 0, _select_payload_type(payload_len));
             _forward_complete_message(payload, payload_len, mti, src_id, dst_id, hop_limit, flags);
         } else if (is_first && is_last) {
             // Single fragment marked as both first and last (edge case)

@@ -101,6 +101,10 @@ void ThreadLinkControl_initialize(const interface_thread_link_control_t *interfa
 
 void ThreadLinkControl_handle(uint8_t flags, uint8_t *data, uint16_t len) {
 
+    if (!_interface) {
+        return;
+    }
+
     (void) flags;
 
     uint16_t type = _decode_link_control_type(data, len);
@@ -132,7 +136,7 @@ void ThreadLinkControl_handle(uint8_t flags, uint8_t *data, uint16_t len) {
 
 bool ThreadLinkControl_run(thread_main_statemachine_info_t *info) {
 
-    if (!info) {
+    if (!_interface) {
         return false;
     }
 
@@ -182,6 +186,10 @@ bool ThreadLinkControl_run(thread_main_statemachine_info_t *info) {
 
 bool ThreadLinkControl_send_status_request(void) {
 
+    if (!_interface) {
+        return false;
+    }
+
     uint8_t body[2];
     body[0] = (uint8_t)(TCP_LINK_CONTROL_STATUS_REQUEST >> 8);
     body[1] = (uint8_t)(TCP_LINK_CONTROL_STATUS_REQUEST & 0xFF);
@@ -190,6 +198,10 @@ bool ThreadLinkControl_send_status_request(void) {
 }
 
 bool ThreadLinkControl_send_drop_link_request(void) {
+
+    if (!_interface) {
+        return false;
+    }
 
     uint8_t body[2];
     body[0] = (uint8_t)(TCP_LINK_CONTROL_DROP_REQUEST >> 8);

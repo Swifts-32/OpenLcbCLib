@@ -108,7 +108,8 @@ static void _build_tx_message_handler(void) {
 
     // User hardware driver (required)
     // transmit_thread_packet takes (uint8_t*, uint16_t) but send_thread_message takes (openlcb_msg_t*)
-    // Thread TX statemachine handles the conversion; leave as NULL for now
+    // Thread TX statemachine handles the conversion; leave transmit_thread_packet as NULL
+    // since it is not called by ThreadTxStatemachine_send_openlcb_message().
     _tx_msg.transmit_thread_packet = NULL;
     _tx_msg.on_transmit = _config->on_thread_tx;
 

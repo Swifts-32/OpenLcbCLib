@@ -36,7 +36,7 @@
 #ifndef __DRIVERS_THREAD_THREAD_CONFIG_H__
 #define __DRIVERS_THREAD_THREAD_CONFIG_H__
 
-#include "../../../lib/OpenLcbCLib/src/openlcb/openlcb_types.h"
+#include "../../openlcb/openlcb_types.h"
 
 // Thread transport is always enabled when OPENLCB_COMPILE_THREAD is defined
 
