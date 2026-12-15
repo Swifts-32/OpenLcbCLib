@@ -36,6 +36,10 @@
 #include "thread_login_statemachine.h"
 #include "thread_tx_statemachine.h"
 #include "thread_router.h"
+#include "thread_config.h"
+
+/* Extern the globally-saved config pointer (set by ThreadConfig_initialize) */
+extern const thread_config_t *_config;
 
 #include "../../openlcb/openlcb_defines.h"
 
@@ -206,8 +210,8 @@ void ThreadMainStatemachine_set_local_node_info(node_id_t node_id, uint16_t rloc
  *  @return true on success, false if TX buffer is busy.
  */
 bool ThreadMainStatemachine_send_thread_message(openlcb_msg_t *msg) {
-    (void)msg;
-    return false;
+    if (!_config) return false;
+    return _config->send_thread_message(msg);
 }
 
 #ifdef __cplusplus

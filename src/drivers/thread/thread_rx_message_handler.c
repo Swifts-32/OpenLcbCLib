@@ -34,6 +34,8 @@
 #include "../../openlcb/openlcb_buffer_store.h"
 #include "../../openlcb/openlcb_buffer_fifo.h"
 #include "../../openlcb/openlcb_buffer_list.h"
+#include "../../openlcb/openlcb_defines.h"
+#include "thread_login_message_handler.h"
 
 /** @brief Maximum concurrent multi-frame assemblies (configurable). */
 #ifndef USER_DEFINED_THREAD_MAX_MULTIPART_ASSEMBLIES
@@ -59,21 +61,25 @@ void ThreadRxMessageHandler_initialize(const interface_thread_rx_message_handler
  * but the active assembly logic lives in the RX statemachine. */
 
 void ThreadRxMessageHandler_first_frame(openlcb_msg_t *msg, uint8_t offset, payload_type_enum data_type) {
-    (void)msg;
     (void)offset;
     (void)data_type;
-    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
+    /* First frame of a multi-part message - MTI dispatch handled when last frame arrives */
+    if (msg && msg->mti == MTI_VERIFIED_NODE_ID) {
+        ThreadLogin_handle_verified_node_id(msg->source_id, 0);
+    }
 }
 
 void ThreadRxMessageHandler_middle_frame(openlcb_msg_t *msg, uint8_t offset) {
-    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
+    /* Middle fragment of a multi-part message */
     (void)msg;
     (void)offset;
 }
 
 void ThreadRxMessageHandler_last_frame(openlcb_msg_t *msg, uint8_t offset) {
-    /* Deprecated: multi-frame assembly is handled in thread_rx_statemachine.c */
-    (void)msg;
+    /* Last fragment of a multi-part message - dispatch MTI after assembly completion */
+    if (msg && msg->mti == MTI_VERIFIED_NODE_ID) {
+        ThreadLogin_handle_verified_node_id(msg->source_id, 0);
+    }
     (void)offset;
 }
 
@@ -84,6 +90,10 @@ void ThreadRxMessageHandler_single_frame(openlcb_msg_t *msg, uint8_t offset, pay
     target->source_transport = TRANSPORT_THREAD;
     target->dest_transport = TRANSPORT_THREAD;
     _interface->openlcb_buffer_fifo_push(target);
+    /* Dispatch MTI for single-frame messages (e.g. Initialization Complete, Verified Node ID) */
+    if (msg && msg->mti == MTI_VERIFIED_NODE_ID) {
+        ThreadLogin_handle_verified_node_id(msg->source_id, 0);
+    }
     (void)msg;
     (void)offset;
 }

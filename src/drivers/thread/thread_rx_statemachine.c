@@ -40,12 +40,14 @@
 #include "thread_packet.h"
 #include "thread_utilities.h"
 #include "thread_rx_message_handler.h"
+#include "thread_login_message_handler.h"
 
 #include <stdint.h>
 #include <string.h>
 
 #include "../../openlcb/openlcb_defines.h"
 #include "../../openlcb/openlcb_config.h"
+#include "../usb_serial/usb_serial_gateway_driver.h"
 
 #ifdef OPENLCB_COMPILE_THREAD
 
@@ -221,6 +223,14 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
     _interface->lock_shared_resources();
     _interface->push_to_fifo(msg);
     _interface->unlock_shared_resources();
+
+    /* Bridge Thread messages to USB-Serial for JMRI visibility */
+    UsbSerialGatewayDriver_bridge_from_thread(msg);
+
+    /* Dispatch Verified Node ID replies to the login state machine */
+    if (mti == MTI_VERIFIED_NODE_ID) {
+        ThreadLogin_handle_verified_node_id(src_id, 0);
+    }
 }
 
 /**
