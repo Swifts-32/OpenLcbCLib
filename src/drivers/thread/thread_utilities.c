@@ -80,18 +80,17 @@ bool thread_is_duplicate_sequence(node_id_t src_id, uint16_t seq) {
     /* Find context for this source */
     for (uint8_t i = 0; i < _seq_context_count; i++) {
         if (_seq_contexts[i].src_id == src_id) {
-            /* A sequence is a duplicate if it equals the last seen sequence
-             * or falls behind it within the window. Sequence numbers wrap
-             * at THREAD_SEQ_WINDOW (256). Use signed 16-bit difference to
-             * handle wrap-around: if diff is 0, it's a duplicate; if diff
-             * is negative (wrapped behind), treat as duplicate too.
-             */
-            int16_t diff = (int16_t)seq - (int16_t)_seq_contexts[i].last_seq;
-            if (diff <= 0) {
-                return true; /* Duplicate or out-of-order */
+            /* Only an exact repeat of the last sequence is a duplicate.
+             * The previous "diff <= 0" rule also dropped sequences that
+             * jumped BACKWARDS, which happens legitimately after a peer
+             * reboots (its sequence restarts at 1 while we still remember
+             * the old high value) - that blocked all of a rebooted peer's
+             * messages for up to 255 sends.  On a backwards jump, resync
+             * to the new sequence instead. */
+            if (seq == _seq_contexts[i].last_seq) {
+                return true; /* Duplicate */
             }
 
-            /* New sequence - update last_seen */
             _seq_contexts[i].last_seq = seq;
             return false;
         }

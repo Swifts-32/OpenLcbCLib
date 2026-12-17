@@ -40,6 +40,11 @@
 
 #include <string.h>
 
+// Needed directly for the ACDI layout macros used by the stream read
+// request helpers (previously only visible transitively; with
+// OPENLCB_COMPILE_STREAM enabled they are compiled here).
+#include "openlcb_defines.h"
+
 // All module headers
 #include "openlcb_buffer_store.h"
 #include "openlcb_buffer_list.h"

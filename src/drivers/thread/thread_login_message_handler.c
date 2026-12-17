@@ -46,6 +46,10 @@ void ThreadLoginMessageHandler_initialize(const interface_thread_login_message_h
     _local_rloc16 = 0;
 }
 
+void ThreadLogin_set_local_node_id(node_id_t node_id) {
+    _local_node_id = node_id;
+}
+
 void ThreadLogin_send_verify_node_id_global(void) {
     /* Allocate a BASIC buffer for the Verify Node ID Global message */
     openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
@@ -54,7 +58,7 @@ void ThreadLogin_send_verify_node_id_global(void) {
 
     /* Build the OpenLCB message */
     msg->mti = MTI_VERIFY_NODE_ID_GLOBAL;
-    msg->source_id = 0;          /* Global request - no specific source */
+    msg->source_id = _local_node_id;       /* Local node ID (set via ThreadLogin_set_local_node_id) */
     msg->source_alias = 0;
     msg->dest_id = 0;            /* Global/ multicast */
     msg->dest_alias = 0;

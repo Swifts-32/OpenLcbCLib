@@ -15,7 +15,7 @@
  *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
  *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
  *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS
  *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
  *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
  *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
@@ -35,14 +35,14 @@
 #include "openlcb/openlcb_buffer_store.h"
 #include "openlcb/openlcb_buffer_fifo.h"
 #include "openlcb/openlcb_defines.h"
+#include "openlcb/openlcb_node.h"
+#include "openlcb/openlcb_utilities.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
-#ifdef ARDUINO_COMPATIBLE
-#include <Arduino.h>
-#endif
+#include "application_drivers/serial_bridge.h"
 
 /* ---- Alias mapping: Node ID <-> 12-bit CAN alias ---- */
 #define USB_GW_MAX_ALIASES 16
@@ -106,11 +106,77 @@ __attribute__((unused)) static node_id_t _node_for_alias_locked(uint16_t alias) 
     return 0;
 }
 
+/* Forward declaration - defined later in this file */
+static bool _usb_send_openlcb_msg(openlcb_msg_t *msg);
+
+/* Emit Producer Identified events for all nodes when JMRI sends Verify Node ID
+ * Global over USB. This ensures JMRI discovers producer events even if it
+ * connects after boot and missed the initial login announcements. */
+static void _emit_producer_identified_events(void) {
+    openlcb_node_t *node = OpenLcbNode_get_first(0);
+    while (node) {
+        /* Emit Producer Identified for each producer event range */
+        for (uint16_t i = 0; i < node->producers.range_count; i++) {
+            openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
+            if (!msg)
+                continue;
+
+            event_id_t event_id = OpenLcbUtilities_generate_event_range_id(
+                node->producers.range_list[i].start_base,
+                node->producers.range_list[i].event_count);
+
+            OpenLcbUtilities_load_openlcb_message(msg, node->alias, node->id, 0, 0,
+                                                   MTI_PRODUCER_RANGE_IDENTIFIED);
+            OpenLcbUtilities_copy_event_id_to_openlcb_payload(msg, event_id);
+            msg->payload_count = 8;
+            msg->hop_limit = 15;
+
+            _usb_send_openlcb_msg(msg);
+            OpenLcbBufferStore_free_buffer(msg);
+        }
+
+        /* Emit Producer Identified for each normal producer event */
+        for (uint16_t i = 0; i < node->producers.count; i++) {
+            openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
+            if (!msg)
+                continue;
+
+            uint16_t mti;
+            switch (node->producers.list[i].status) {
+                case EVENT_STATUS_SET:
+                    mti = MTI_PRODUCER_IDENTIFIED_SET;
+                    break;
+                case EVENT_STATUS_CLEAR:
+                    mti = MTI_PRODUCER_IDENTIFIED_CLEAR;
+                    break;
+                default:
+                    mti = MTI_PRODUCER_IDENTIFIED_UNKNOWN;
+                    break;
+            }
+            event_id_t event_id = node->producers.list[i].event;
+
+            OpenLcbUtilities_load_openlcb_message(msg, node->alias, node->id, 0, 0, mti);
+            OpenLcbUtilities_copy_event_id_to_openlcb_payload(msg, event_id);
+            msg->payload_count = 8;
+            msg->hop_limit = 15;
+
+            _usb_send_openlcb_msg(msg);
+            OpenLcbBufferStore_free_buffer(msg);
+        }
+
+        node = OpenLcbNode_get_next(0);
+    }
+}
+
 static void _emit_amd_frame(uint16_t alias, node_id_t node_id) {
     if (node_id == 0)
         return; /* Do not emit AMD for an unassigned/zero Node ID */
 
-    uint32_t can_id = 0x00701000u | ((uint32_t)alias & 0x0FFFu);
+    /* AMD is a CAN control frame; like every identifier built by the CAN
+     * drivers it must carry RESERVED_TOP_BIT (0x10000000), otherwise JMRI
+     * sees :X0701xxxxN... instead of :X10701xxxN... and ignores it. */
+    uint32_t can_id = RESERVED_TOP_BIT | CAN_CONTROL_FRAME_AMD |
+                      ((uint32_t)alias & 0x0FFFu);
     static usb_gridconnect_buffer_t gc_buffer = {0};
     uint8_t data[8];
     data[0] = (uint8_t)((alias >> 8) & 0xFF);
@@ -126,17 +192,12 @@ static void _emit_amd_frame(uint16_t alias, node_id_t node_id) {
                   alias, (unsigned long long)node_id, can_id, (unsigned int)len);
 #endif
 #endif
-#ifdef ARDUINO_COMPATIBLE
-    Serial.write((const char *)gc_buffer, len);
-    Serial.flush();
+    serial_bridge_write((const char *)gc_buffer, len);
+    serial_bridge_flush();
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
     Serial.printf("[USB-GW] _emit_amd_frame: wrote %u bytes to Serial\n", (unsigned int)len);
 #endif
-#endif
-#else
-    (void)gc_buffer;
-    (void)len;
 #endif
 
     /* Mark this alias as having its AMD frame emitted */
@@ -150,6 +211,7 @@ static void _emit_amd_frame(uint16_t alias, node_id_t node_id) {
 
 static const usb_serial_gateway_interface_t *_interface = NULL;
 static bool _gateway_active = false;
+static bool _vni_global_received = false; /* Track if JMRI sent Verify Node ID Global over USB */
 
 static transport_interface_t _usb_iface;
 
@@ -162,6 +224,12 @@ __attribute__((unused)) static openlcb_msg_t *_alloc(payload_type_enum type) {
 __attribute__((unused)) static openlcb_msg_t *_push(openlcb_msg_t *msg) {
     if (_interface && _interface->push_to_fifo)
         return _interface->push_to_fifo(msg);
+    return msg;
+}
+
+__attribute__((unused)) static openlcb_msg_t *_free(openlcb_msg_t *msg) {
+    if (_interface && _interface->free_buffer)
+        _interface->free_buffer(msg);
     return msg;
 }
 
@@ -197,17 +265,12 @@ static bool _usb_send_openlcb_msg(openlcb_msg_t *msg) {
 #endif
         return false;
 
-#ifdef ARDUINO_COMPATIBLE
-    Serial.write((const char *)gc_buffer, len);
-    Serial.flush();
+    serial_bridge_write((const char *)gc_buffer, len);
+    serial_bridge_flush();
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
     Serial.printf("[USB-GW] _usb_send_openlcb_msg: wrote %u bytes to Serial\n", (unsigned int)len);
 #endif
-#endif
-#else
-    (void)gc_buffer;
-    (void)len;
 #endif
 
     return true;
@@ -240,7 +303,11 @@ static bool _send_initialization_complete(node_id_t node_id, uint16_t alias) {
     msg->source_alias = alias;
     msg->dest_id = 0;
     msg->dest_alias = 0;
-    msg->payload_count = 0;
+    /* CAN standard frames carry no MTI/source in the data, so the Node ID
+     * must be the payload (as the core login handler does).  With an empty
+     * payload JMRI derives the node ID from the wrong bytes. */
+    OpenLcbUtilities_copy_node_id_to_openlcb_payload(msg, node_id, 0);
+    msg->payload_count = 6;
     msg->payload_type = BASIC;
     msg->hop_limit = 15;
 
@@ -274,7 +341,9 @@ void UsbSerialGatewayDriver_initialize(
     _init_complete_sent = false;
 
     memset(_alias_map, 0, sizeof(_alias_map));
-    _next_alias = 1;
+    /* Alias 0x001 is reserved for the local node below, so remote nodes
+     * bridged from Thread must start allocating at 0x002. */
+    _next_alias = 2;
     /* Reserve alias 0x001 for the local ESP32-C6 node */
     _alias_map[0].valid = true;
     _alias_map[0].node_id = 0;
@@ -299,80 +368,322 @@ void UsbSerialGatewayDriver_initialize(
 }
 
 void UsbSerialGatewayDriver_poll_rx(void) {
-#ifdef ARDUINO_COMPATIBLE
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-        if (Serial.available() > 0) {
-            Serial.printf("[USB-GW] poll_rx: Serial.available()=%d\n", Serial.available());
+    /* Serial byte reading is handled in Esp32SerialGatewayDrivers_poll_rx()
+     * (C++ file where Arduino.h is available).  This function is kept as a
+     * no-op for API compatibility. */
+    (void)_interface;
+}
+
+/* Forward a message received from the USB host (JMRI) onto the Thread
+ * transport so the rest of the mesh sees it - the USB->Thread half of the
+ * gateway (Thread->USB is done by UsbSerialGatewayDriver_bridge_from_thread).
+ *
+ * Rules:
+ *  - Never forward messages addressed to one of our own nodes: the local
+ *    OpenLCB stack answers those.
+ *  - Only forward global messages (dest 0) or messages whose destination
+ *    Node ID is known; an addressed frame whose alias could not be
+ *    resolved is dropped rather than mis-sent as a broadcast.
+ *  - Control frames (AMD/AME/RID/CID) never reach this function: they are
+ *    not decoded as OpenLCB messages (aliases are link-local anyway).
+ */
+static void _forward_to_thread(openlcb_msg_t *msg) {
+    if (!msg)
+        return;
+
+    if (msg->dest_id != 0) {
+        openlcb_node_t *local = OpenLcbNode_get_first(0);
+        while (local) {
+            if (local->id == msg->dest_id)
+                return;
+            local = OpenLcbNode_get_next(0);
         }
-#endif
-#endif
-    while (Serial.available() > 0) {
-        int c = Serial.read();
-        if (c < 0)
-            break;
+    } else if (msg->dest_alias != 0) {
+        return; /* addressed but unresolvable - do not broadcast it */
+    }
+
+    payload_type_enum ptype;
+    if (msg->payload_count <= LEN_MESSAGE_BYTES_BASIC)
+        ptype = BASIC;
+    else if (msg->payload_count <= LEN_MESSAGE_BYTES_DATAGRAM)
+        ptype = DATAGRAM;
+    else if (msg->payload_count <= LEN_MESSAGE_BYTES_SNIP)
+        ptype = SNIP;
+    else
+        return;
+
+    openlcb_msg_t *fwd = _alloc(ptype);
+    if (!fwd)
+        return;
+
+    fwd->mti = msg->mti;
+    fwd->source_id = msg->source_id;
+    fwd->dest_id = msg->dest_id;
+    fwd->source_alias = msg->source_alias;
+    fwd->dest_alias = msg->dest_alias;
+    fwd->payload_count = msg->payload_count;
+    fwd->hop_limit = msg->hop_limit;
+    fwd->source_transport = TRANSPORT_USB;
+    fwd->dest_transport = TRANSPORT_THREAD;
+    fwd->sequence = 0;
+    fwd->reference_count = 1;
+
+    if (msg->payload_count > 0 && msg->payload && fwd->payload) {
+        memcpy(*fwd->payload, *msg->payload, msg->payload_count);
+    }
+
+    /* Synchronous send: the Thread transport copies into its packet and
+     * transmits, so the copy can be released either way. */
+    (void)TransportRegistry_send(TRANSPORT_THREAD, fwd);
+    _free(fwd);
+}
+
+/* Learn an alias -> Node ID mapping from an incoming AMD control frame
+ * (:X1<07 01><alias>N<alias><node-id>;).  JMRI announces its own alias this
+ * way at connect time; without learning it, addressed replies to JMRI
+ * would carry dest_id 0 and an unresolvable dest alias.  Returns true if
+ * the frame was an AMD. */
+static bool _try_learn_amd(const char *frame) {
+    if (!frame || frame[0] != ':' || (frame[1] != 'X' && frame[1] != 'x'))
+        return false;
+    uint32_t id = 0;
+    for (int i = 0; i < 8; i++) {
+        char c = frame[2 + i];
+        uint32_t v;
+        if (c >= '0' && c <= '9')
+            v = (uint32_t)(c - '0');
+        else if (c >= 'A' && c <= 'F')
+            v = (uint32_t)(c - 'A' + 10);
+        else if (c >= 'a' && c <= 'f')
+            v = (uint32_t)(c - 'a' + 10);
+        else
+            return false;
+        id = (id << 4) | v;
+    }
+    if ((id & 0x00FFF000u) != (uint32_t)CAN_CONTROL_FRAME_AMD)
+        return false;
+    uint16_t alias = (uint16_t)(id & 0x0FFFu);
+    /* Data: alias(2) + Node ID(6) as hex starting at offset 11. */
+    node_id_t node_id = 0;
+    for (int i = 0; i < 6; i++) {
+        char hi = frame[11 + 4 + i * 2];
+        char lo = frame[12 + 4 + i * 2];
+        uint32_t vhi, vlo;
+        if (hi >= '0' && hi <= '9') vhi = (uint32_t)(hi - '0');
+        else if (hi >= 'A' && hi <= 'F') vhi = (uint32_t)(hi - 'A' + 10);
+        else if (hi >= 'a' && hi <= 'f') vhi = (uint32_t)(hi - 'a' + 10);
+        else return false;
+        if (lo >= '0' && lo <= '9') vlo = (uint32_t)(lo - '0');
+        else if (lo >= 'A' && lo <= 'F') vlo = (uint32_t)(lo - 'A' + 10);
+        else if (lo >= 'a' && lo <= 'f') vlo = (uint32_t)(lo - 'a' + 10);
+        else return false;
+        node_id = (node_id << 8) | ((vhi << 4) | vlo);
+    }
+    if (node_id == 0 || alias == 0)
+        return true;
+    /* Never overwrite a local node's own mapping. */
+    openlcb_node_t *local_node = OpenLcbNode_get_first(0);
+    while (local_node) {
+        if (local_node->alias == alias)
+            return true;
+        local_node = OpenLcbNode_get_next(0);
+    }
+    _lock();
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (_alias_map[i].valid && _alias_map[i].alias == alias) {
+            _alias_map[i].node_id = node_id;
+            _alias_map[i].amd_emitted = true;
+            _unlock();
+            return true;
+        }
+    }
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (!_alias_map[i].valid) {
+            _alias_map[i].valid = true;
+            _alias_map[i].alias = alias;
+            _alias_map[i].node_id = node_id;
+            _alias_map[i].amd_emitted = true;
+            _unlock();
+            return true;
+        }
+    }
+    _unlock();
+    return true;
+}
+
+/* Answer an Alias Map Enquiry (AME) control frame for a known alias.
+ * GridConnect_to_openlcb_msg() rejects control frames (bit 27 clear), so
+ * AMEs arriving from JMRI must be recognised here at the raw-frame level:
+ * :X1<07 02><alias>N<alias-hex>;  (CAN_CONTROL_FRAME_AME = 0x00702000).
+ * Responds with an AMD frame if the queried alias belongs to a local node
+ * or a bridged Thread node.  Returns true if the frame was an AME. */
+static bool _try_answer_ame(const char *frame) {
+    if (!frame || frame[0] != ':' || (frame[1] != 'X' && frame[1] != 'x'))
+        return false;
+    uint32_t id = 0;
+    for (int i = 0; i < 8; i++) {
+        char c = frame[2 + i];
+        uint32_t v;
+        if (c >= '0' && c <= '9')
+            v = (uint32_t)(c - '0');
+        else if (c >= 'A' && c <= 'F')
+            v = (uint32_t)(c - 'A' + 10);
+        else if (c >= 'a' && c <= 'f')
+            v = (uint32_t)(c - 'a' + 10);
+        else
+            return false;
+        id = (id << 4) | v;
+    }
+    if ((id & 0x00FFF000u) != (uint32_t)CAN_CONTROL_FRAME_AME)
+        return false;
+    uint16_t queried_alias = (uint16_t)(id & 0x0FFFu);
+    /* Local node? */
+    openlcb_node_t *local_node = OpenLcbNode_get_first(0);
+    while (local_node) {
+        if (local_node->alias == queried_alias && local_node->id != 0) {
+            _emit_amd_frame(queried_alias, local_node->id);
+            return true;
+        }
+        local_node = OpenLcbNode_get_next(0);
+    }
+    /* Bridged Thread node? */
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (_alias_map[i].valid && _alias_map[i].alias == queried_alias &&
+            _alias_map[i].node_id != 0) {
+            _emit_amd_frame(queried_alias, _alias_map[i].node_id);
+            return true;
+        }
+    }
+    return true; /* Was an AME, just not for a known alias */
+}
+
+/* Process one byte from the USB Serial stream through the GridConnect parser.
+ * Called from Esp32SerialGatewayDrivers_poll_rx() (C++ context) for each
+ * byte read from Serial.  Runs the GridConnect decoder and, when a complete
+ * frame is assembled, converts it to an openlcb_msg_t and pushes it into the
+ * OpenLCB receive FIFO with source_transport = TRANSPORT_USB and
+ * dest_transport = TRANSPORT_THREAD. */
+void usb_gw_process_byte(uint8_t byte) {
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
-        Serial.printf("[USB-GW] poll_rx: read byte 0x%02X (%c)\n", (uint8_t)c,
-                      (c >= 32 && c < 127) ? (char)c : '.');
+    Serial.printf("[USB-GW] process_byte: byte 0x%02X (%c)\n", byte,
+                  (byte >= 32 && byte < 127) ? (char)byte : '.');
 #endif
 #endif
 
-        static usb_gridconnect_buffer_t gc_buffer = {0};
-        if (OpenLcbUsbGridConnect_decode_byte((uint8_t)c, &gc_buffer)) {
+    static usb_gridconnect_buffer_t gc_buffer = {0};
+    if (OpenLcbUsbGridConnect_decode_byte(byte, &gc_buffer)) {
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
-            Serial.printf("[USB-GW] poll_rx: frame complete, len=%u\n",
-                          (unsigned int)strlen((const char *)gc_buffer));
-            Serial.printf("[USB-GW] poll_rx: raw frame: %.64s\n", (const char *)gc_buffer);
+        Serial.printf("[USB-GW] process_byte: frame complete, len=%u\n",
+                      (unsigned int)strlen((const char *)gc_buffer));
+        Serial.printf("[USB-GW] process_byte: raw frame: %.64s\n",
+                      (const char *)gc_buffer);
 #endif
 #endif
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
-                Serial.println("[USB-GW] poll_rx: _alloc(SNIP) succeeded");
+        Serial.println("[USB-GW] process_byte: _alloc(SNIP) succeeded");
 #endif
 #endif
-            openlcb_msg_t *msg = _alloc(SNIP);
-            if (msg) {
+        openlcb_msg_t *msg = _alloc(SNIP);
+        if (msg) {
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
-                    Serial.printf("[USB-GW] poll_rx: to_openlcb_msg success MTI=0x%04X src_alias=0x%03X\n",
-                  (unsigned int)msg->mti, msg->source_alias);
+            Serial.printf("[USB-GW] process_byte: to_openlcb_msg success MTI=0x%04X src_alias=0x%03X\n",
+                      (unsigned int)msg->mti, msg->source_alias);
 #endif
 #endif
-                if (OpenLcbUsbGridConnect_to_openlcb_msg(&gc_buffer, msg)) {
-                    msg->source_transport = TRANSPORT_USB;
-                    msg->dest_transport = TRANSPORT_THREAD;
-                    msg->hop_limit = 15;
-                    msg->sequence = 0;
-                    msg->reference_count = 1;
+            if (OpenLcbUsbGridConnect_to_openlcb_msg(&gc_buffer, msg)) {
+                msg->source_transport = TRANSPORT_USB;
+                msg->dest_transport = TRANSPORT_MAX; /* Broadcast to all transports so USB replies reach JMRI */
+                msg->hop_limit = 15;
+                msg->sequence = 0;
+                msg->reference_count = 1;
 
-                    _lock();
-                    node_id_t src_node = _node_for_alias_locked(msg->source_alias);
-                    if (src_node != 0)
-                        msg->source_id = src_node;
-                    _push(msg);
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-                    Serial.printf("[USB-GW] poll_rx: pushed to FIFO src_node=0x%012llX\n",
-                  (unsigned long long)src_node);
-#endif
-#endif
-                    _unlock();
-                } else {
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-                    Serial.println("[USB-GW] poll_rx: to_openlcb_msg failed, freed buffer");
-#endif
-#endif
+                /* Track if JMRI sent Verify Node ID Global over USB, so we can
+                 * re-emit Producer Identified events for nodes that connect
+                 * after boot and missed the initial login announcements. */
+                if (msg->mti == MTI_VERIFY_NODE_ID_GLOBAL) {
+                    _vni_global_received = true;
+                }
+
+                _lock();
+                node_id_t src_node = _node_for_alias_locked(msg->source_alias);
+                if (src_node != 0)
+                    msg->source_id = src_node;
+                if (msg->dest_alias != 0 && msg->dest_id == 0) {
+                    node_id_t dst_node =
+                        _node_for_alias_locked(msg->dest_alias);
+                    if (dst_node != 0)
+                        msg->dest_id = dst_node;
+                }
+                /* If the FIFO is full _push() returns NULL and the
+                 * message would leak from the buffer pool forever; free
+                 * it in that case. */
+                bool queued = (_push(msg) != NULL);
+                if (!queued) {
                     _free(msg);
                 }
+#if ENABLE_DEBUG_TEXT_LOGS
+#ifdef ARDUINO_COMPATIBLE
+                Serial.printf("[USB-GW] process_byte: pushed to FIFO src_node=0x%012llX\n",
+                      (unsigned long long)src_node);
+#endif
+#endif
+                _unlock();
+
+                /* Gateway behaviour: propagate host (JMRI) traffic onto the
+                 * Thread mesh.  The message is still owned by the FIFO (same
+                 * task context), so read it here but make an independent copy
+                 * for the Thread transport. */
+                if (queued) {
+                    _forward_to_thread(msg);
+                }
+
+                /* Re-emit boot announcements (AMD + Initialization Complete +
+                 * Producer Identified) when JMRI sends Verify Node ID Global
+                 * over USB. This ensures JMRI discovers the node even if it
+                 * connects after boot and missed the initial login
+                 * announcements.
+                 *
+                 * NOTE: the announcements must describe the LOCAL node(s),
+                 * never the incoming message's source.  JMRI's own VNI
+                 * Global is a data-less CAN frame, so msg->source_id is 0
+                 * here and using it previously made this handler a no-op. */
+                if (msg->mti == MTI_VERIFY_NODE_ID_GLOBAL) {
+                    _vni_global_received = true;
+                    openlcb_node_t *local_node = OpenLcbNode_get_first(0);
+                    while (local_node) {
+                        uint16_t local_alias = local_node->alias;
+                        if (local_alias == 0) {
+                            local_alias =
+                                _alias_for_node_locked(local_node->id);
+                        }
+                        if (local_node->id != 0 && local_alias != 0) {
+                            _emit_amd_frame(local_alias, local_node->id);
+                            _send_initialization_complete(local_node->id,
+                                                          local_alias);
+                        }
+                        local_node = OpenLcbNode_get_next(0);
+                    }
+                    _emit_producer_identified_events();
+                }
+            } else {
+                /* Control frames (AMD/AME/RID/CID...) are not OpenLCB
+                 * messages; learn AMD mappings and answer AME for known
+                 * aliases, then drop the buffer. */
+                _try_learn_amd((const char *)gc_buffer);
+                _try_answer_ame((const char *)gc_buffer);
+#if ENABLE_DEBUG_TEXT_LOGS
+#ifdef ARDUINO_COMPATIBLE
+                Serial.println("[USB-GW] process_byte: to_openlcb_msg failed, freed buffer");
+#endif
+#endif
+                _free(msg);
             }
         }
     }
-#else
-    (void)_interface;
-#endif
 }
 
 bool UsbSerialGatewayDriver_send_msg(openlcb_msg_t *msg) {
@@ -420,15 +731,33 @@ void UsbSerialGatewayDriver_bridge_from_thread(openlcb_msg_t *msg) {
 #endif
     msg->source_alias = src_alias;
 
-    /* Emit AMD only if not already emitted for this alias */
+    /* Thread messages carry dest_id but no dest alias; a CAN addressed
+     * frame needs the destination alias in its data, so resolve/assign
+     * it from the same alias map (this finds JMRI's learned alias for
+     * messages addressed to JMRI). */
+    if (msg->dest_id != 0 && msg->dest_alias == 0) {
+        msg->dest_alias = _alias_for_node_locked_assign(msg->dest_id);
+    }
+
+    /* Emit AMD only if not already emitted for this alias.
+     * Decided under the lock, emitted AFTER unlocking: _emit_amd_frame()
+     * does blocking serial I/O and the shared-resource lock is an
+     * interrupts-off critical section (doing USB TX inside it can starve
+     * the USB ISR and trip the interrupt watchdog). */
+    bool emit_amd = false;
     for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
         if (_alias_map[i].valid && _alias_map[i].alias == src_alias &&
             !_alias_map[i].amd_emitted) {
-            _emit_amd_frame(src_alias, msg->source_id);
+            _alias_map[i].amd_emitted = true;
+            emit_amd = true;
             break;
         }
     }
     _unlock();
+
+    if (emit_amd) {
+        _emit_amd_frame(src_alias, msg->source_id);
+    }
 
     msg->dest_transport = TRANSPORT_USB;
 
@@ -484,8 +813,7 @@ void UsbSerialGatewayDriver_set_local_node_alias(node_id_t node_id,
  *         Initialization Complete frame will be emitted on the next call to
  *         UsbSerialGatewayDriver_set_local_node_alias() with a non-zero
  *         node ID.  Used after Thread (re-)attach to ensure JMRI sees the
- *         node announcement even if a previous login attempt failed.
- */
+ *         node announcement even if a previous login attempt failed. */
 void UsbSerialGatewayDriver_reset_init_complete_flag(void) {
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
@@ -494,4 +822,3 @@ void UsbSerialGatewayDriver_reset_init_complete_flag(void) {
 #endif
     _init_complete_sent = false;
 }
-

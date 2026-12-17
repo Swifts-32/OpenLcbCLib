@@ -42,8 +42,10 @@
 
 #include "openlcb_types.h"
 
-/** @brief Maximum GridConnect frame length including null terminator. */
-#define MAX_USB_GRIDCONNECT_LEN 512
+/** @brief Maximum GridConnect frame length including null terminator.
+ *  Sized for a multi-frame message (e.g. a full SNIP reply in addressed
+ *  standard frames) encoded into a single buffer. */
+#define MAX_USB_GRIDCONNECT_LEN 1024
 
 /** @brief GridConnect start delimiter. */
 #define USB_GC_START ':'
@@ -78,19 +80,20 @@ extern "C" {
  *
  * Wire format:  :X<8-hex-ID>N<hex-data>;
  *
- * ID layout (32 bits = 8 hex chars) — Standard OpenLCB-over-CAN 29-bit extended ID:
- *   Bit 31-28: 0000 (reserved, 'X' implies extended frame)
- *   Bit 27:    1    (OpenLCB message indicator)
- *   Bits 26-24: 001 (frame type = standard OpenLCB message)
- *   Bits 23-12: MTI (lower 12 bits of 16-bit MTI)
- *   Bits 11-0:  Source Alias (12-bit CAN alias)
- *
- * Data section (hex bytes, big-endian):
- *   Byte 0-1:  Full MTI (16 bits, big-endian)
- *   If MTI bit 3 (dest_address_present = 0x0008) is set:
- *     dest_id[6] + source_id[6] + payload[variable]
- *   If not (global message):
- *     source_id[6] + payload[variable]
+ * Wire format is OpenLCB-over-CAN (mirrors the CAN drivers), NOT the
+ * Thread/TCP message body.  Per CAN frame:
+ *   Identifier (8 hex chars, 29-bit extended):
+ *     Bit 28:    1 (RESERVED_TOP_BIT)
+ *     Bit 27:    1 (OpenLCB message indicator)
+ *     Bits 26-24: frame type (001 standard, 010 datagram-only,
+ *                 011/100/101 datagram first/middle/final)
+ *     Bits 23-12: MTI (standard) or destination alias (datagram)
+ *     Bits 11-0:  Source Alias
+ *   Data section:
+ *     - Datagram frames: payload only (<=8 bytes/frame).
+ *     - Addressed standard: [dest_alias | framing bits][dest_alias lo]
+ *       [payload chunk <=6]; MTI/source/dest Node IDs are not in the data.
+ *     - Unaddressed standard: payload only (<=8 bytes).
  *
  * @param msg     Source OpenLCB message (const).
  * @param buffer  Destination GridConnect buffer (>= MAX_USB_GRIDCONNECT_LEN).

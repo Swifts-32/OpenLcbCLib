@@ -10,16 +10,16 @@
  *    this list of conditions and the following disclaimer in the documentation
  *    and/or other materials provided with the distribution.
  *  - THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- *  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS
- *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- *  POSSIBILITY OF SUCH DAMAGE.
+ *    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ *    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ *    ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ *    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ *    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ *    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA OR PROFITS; OR BUSINESS
+ *    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ *    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ *    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *    POSSIBILITY OF SUCH DAMAGE.
  */
 
 #ifndef __DRIVERS_THREAD_THREAD_LOGIN_MESSAGE_HANDLER__
@@ -29,6 +29,10 @@
 #include <stdint.h>
 
 #include "openlcb_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /** @brief Dependency-injection interface for the Thread login message handler.
  *
@@ -58,7 +62,7 @@ typedef struct {
     uint8_t (*get_state)(void);
 
     /** @brief OPTIONAL. Called when login completes.
-     *  @param node Pointer to the local @ref openlcb_node_t that just completed login. */
+     *  @param node Pointer to the local @ref openlcb_node_TAG that just completed login. */
     void (*on_login_complete)(struct openlcb_node_TAG *node);
 
 } interface_thread_login_message_handler_t;
@@ -78,6 +82,13 @@ extern void ThreadLoginMessageHandler_initialize(const interface_thread_login_me
  */
 extern void ThreadLogin_send_verify_node_id_global(void);
 
+/** @brief Set the local node's 48-bit Node ID for use in login messages.
+ *  @details Call before the Thread login sequence begins so that
+ *  ThreadLogin_send_verify_node_id_global() populates source_id with the
+ *  local node's ID instead of zero.
+ *  @param node_id  48-bit Node ID of the local ESP32-C6 node. */
+extern void ThreadLogin_set_local_node_id(node_id_t node_id);
+
 /** @brief Handles a Verified Node ID reply message.
  *  @details Processes a Verified Node ID reply received from the network.
  *  This updates the local node's state and advances the login state machine.
@@ -86,7 +97,7 @@ extern void ThreadLogin_send_verify_node_id_global(void);
 extern void ThreadLogin_handle_verified_node_id(node_id_t node_id, uint16_t rloc16);
 
 #ifdef __cplusplus
-extern "C" {
+}
 #endif /* __cplusplus */
 
 #endif /* __DRIVERS_THREAD_THREAD_LOGIN_MESSAGE_HANDLER__ */

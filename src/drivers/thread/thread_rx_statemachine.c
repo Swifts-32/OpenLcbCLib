@@ -47,6 +47,7 @@
 
 #include "../../openlcb/openlcb_defines.h"
 #include "../../openlcb/openlcb_config.h"
+#include "../../openlcb/openlcb_node.h"
 #include "../usb_serial/usb_serial_gateway_driver.h"
 
 #ifdef OPENLCB_COMPILE_THREAD
@@ -162,32 +163,19 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
                                       uint16_t mti, node_id_t src_id, node_id_t dst_id,
                                       uint8_t hop_limit, uint8_t flags) {
     (void)flags;
-    // Minimum body: MTI (2) + source Node ID (6) = 8 bytes
-    if (body_len < 8)
-        return;
-
-    // body[0..1] = MTI (big-endian), body[2..7] = source Node ID
-    node_id_t source_id = 0;
-    for (int i = 0; i < 6; i++) {
-        source_id = (source_id << 8) | body[2 + i];
-    }
-
-    // If no dest_id was passed in, check MTI for destination presence
-    if (dst_id == 0 && ((mti & MASK_DEST_ADDRESS_PRESENT) == MASK_DEST_ADDRESS_PRESENT)) {
-        if (body_len < 14)
-            return;
-        dst_id = 0;
-        for (int i = 0; i < 6; i++) {
-            dst_id = (dst_id << 8) | body[8 + i];
-        }
-    }
-
-    uint16_t data_offset = 8;
-    if (dst_id != 0)
-        data_offset = 14;
-
-    uint16_t payload_len = (body_len > data_offset) ? (body_len - data_offset) : 0;
-    payload_type_enum ptype = _select_payload_type(payload_len);
+    /* Thread packets carry MTI, source/dest Node IDs in the header; the
+     * payload is raw OpenLCB payload only.  Do not re-parse MTI/ids from
+     * the body, and do not require a minimum body — data-less frames
+     * (e.g. Verify Node ID Global) are valid. */
+    payload_type_enum ptype;
+    if (body_len <= LEN_MESSAGE_BYTES_BASIC)
+        ptype = BASIC;
+    else if (body_len <= LEN_MESSAGE_BYTES_DATAGRAM)
+        ptype = DATAGRAM;
+    else if (body_len <= LEN_MESSAGE_BYTES_SNIP)
+        ptype = SNIP;
+    else
+        ptype = STREAM;
 
     _interface->lock_shared_resources();
     openlcb_msg_t *msg = _interface->allocate_buffer(ptype);
@@ -197,7 +185,7 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
         return;
 
     msg->mti = mti;
-    msg->source_id = source_id;
+    msg->source_id = src_id;
     msg->dest_id = dst_id;
     msg->source_alias = 0;
     msg->dest_alias = 0;
@@ -206,7 +194,7 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
     msg->source_transport = TRANSPORT_THREAD;
     msg->dest_transport = TRANSPORT_THREAD;
 
-    if (payload_len > 0 && msg->payload) {
+    if (body_len > 0 && msg->payload) {
         uint16_t max_payload;
         switch (ptype) {
             case BASIC:    max_payload = LEN_MESSAGE_BYTES_BASIC;    break;
@@ -214,10 +202,10 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
             case SNIP:     max_payload = LEN_MESSAGE_BYTES_SNIP;     break;
             default:       max_payload = LEN_MESSAGE_BYTES_STREAM;   break;
         }
-        if (payload_len > max_payload)
-            payload_len = max_payload;
-        memcpy(msg->payload, &body[data_offset], payload_len);
-        msg->payload_count = payload_len;
+        if (body_len > max_payload)
+            body_len = max_payload;
+        memcpy(msg->payload, body, body_len);
+        msg->payload_count = body_len;
     }
 
     _interface->lock_shared_resources();
@@ -227,9 +215,21 @@ static void _forward_complete_message(const uint8_t *body, uint16_t body_len,
     /* Bridge Thread messages to USB-Serial for JMRI visibility */
     UsbSerialGatewayDriver_bridge_from_thread(msg);
 
-    /* Dispatch Verified Node ID replies to the login state machine */
+    /* Dispatch Verified Node ID replies to the login state machine, but
+     * ONLY for our own nodes.  Verify Node ID Global is a broadcast, so
+     * every peer also answers; treating a peer's reply as "our" identity
+     * made ThreadMainStatemachine_set_local_node_info() overwrite the
+     * local node's alias entry (set_local_node_alias) with the peer's
+     * Node ID, so all nodes ended up announcing alias 0x001. */
     if (mti == MTI_VERIFIED_NODE_ID) {
-        ThreadLogin_handle_verified_node_id(src_id, 0);
+        openlcb_node_t *local = OpenLcbNode_get_first(0);
+        while (local) {
+            if (local->id == src_id) {
+                ThreadLogin_handle_verified_node_id(src_id, 0);
+                break;
+            }
+            local = OpenLcbNode_get_next(0);
+        }
     }
 }
 
@@ -425,10 +425,14 @@ void ThreadRxStatemachine_incoming_data(uint8_t *data, uint16_t len) {
 
     // Process complete packets
     while (_rx_count >= THREAD_PACKET_HEADER_LEN) {
-        // Check if we have the full packet (header + payload)
+        // Check if we have the full packet (header + payload + CRC)
         // Payload length is in bytes 17-18 of header (big-endian)
         uint16_t payload_len = ((uint16_t)_rx_buffer[17] << 8) | _rx_buffer[18];
-        uint16_t total_msg_len = THREAD_PACKET_HEADER_LEN + payload_len;
+        /* The transmitter appends a 2-byte CRC-16 after the payload
+         * (thread_packet_compute_crc over header+payload).  Without the +2
+         * the CRC check in thread_packet_decode() compares against payload
+         * bytes and every Thread packet is dropped. */
+        uint16_t total_msg_len = THREAD_PACKET_HEADER_LEN + payload_len + 2;
 
         if (_rx_count < total_msg_len) {
             // Not enough bytes yet

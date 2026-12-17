@@ -109,6 +109,10 @@ void OpenLcbUtilities_load_openlcb_message(openlcb_msg_t *openlcb_msg, uint16_t 
     openlcb_msg->payload_count = 0;
     openlcb_msg->timer.assembly_ticks = 0;
 
+    /* Broadcast to all transports by default so replies reach the
+     * originating transport (e.g., USB Serial for JMRI). */
+    openlcb_msg->dest_transport = TRANSPORT_MAX;
+
     uint16_t data_count = OpenLcbUtilities_payload_type_to_len(openlcb_msg->payload_type);
 
     for (int i = 0; i < data_count; i++) {
@@ -148,6 +152,7 @@ void OpenLcbUtilities_clear_openlcb_message(openlcb_msg_t *openlcb_msg) {
     openlcb_msg->state.allocated = false;
     openlcb_msg->state.inprocess = false;
     openlcb_msg->state.invalid = false;
+    openlcb_msg->dest_transport = TRANSPORT_MAX;
 
 }
 

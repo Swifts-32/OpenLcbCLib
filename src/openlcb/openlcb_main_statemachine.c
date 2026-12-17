@@ -775,7 +775,9 @@ bool OpenLcbMainStatemachine_does_node_process_msg(openlcb_statemachine_info_t *
             (
             ((msg->mti & MASK_DEST_ADDRESS_PRESENT) != MASK_DEST_ADDRESS_PRESENT) || // if not addressed process it
             _is_addressed_to_node(statemachine_info->openlcb_node, msg) ||
-            (msg->mti == MTI_VERIFY_NODE_ID_GLOBAL) // special case
+            (msg->mti == MTI_VERIFY_NODE_ID_GLOBAL) || // special case: global verify
+            (msg->mti == MTI_SIMPLE_NODE_INFO_REQUEST) || // special case: global SNIP request
+            (msg->dest_id == 0 && msg->dest_alias == 0) // global broadcast: process regardless of MTI
             )
             );
 
