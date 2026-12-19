@@ -395,14 +395,37 @@ static void _forward_to_thread(openlcb_msg_t *msg) {
     if (!msg)
         return;
 
+    /* Check if message is addressed to a local node (by ID or alias).
+     * The alias map may not yet have the local node's ID populated
+     * (node_id=0 initially), so we must check both the node list and
+     * the reserved local alias (0x001). */
+    bool for_local_node = false;
     if (msg->dest_id != 0) {
         openlcb_node_t *local = OpenLcbNode_get_first(0);
         while (local) {
-            if (local->id == msg->dest_id)
-                return;
+            if (local->id == msg->dest_id) {
+                for_local_node = true;
+                break;
+            }
             local = OpenLcbNode_get_next(0);
         }
     } else if (msg->dest_alias != 0) {
+        /* Check if this alias belongs to a local node. */
+        openlcb_node_t *local = OpenLcbNode_get_first(0);
+        while (local) {
+            if (local->alias == msg->dest_alias) {
+                for_local_node = true;
+                break;
+            }
+            local = OpenLcbNode_get_next(0);
+        }
+    }
+
+    if (for_local_node) {
+        return; /* Local stack will handle it */
+    }
+
+    if (msg->dest_alias != 0) {
         return; /* addressed but unresolvable - do not broadcast it */
     }
 
