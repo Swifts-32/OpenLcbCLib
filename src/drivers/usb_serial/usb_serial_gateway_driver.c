@@ -174,16 +174,20 @@ static void _emit_amd_frame(uint16_t alias, node_id_t node_id) {
 
     /* AMD is a CAN control frame; like every identifier built by the CAN
      * drivers it must carry RESERVED_TOP_BIT (0x10000000), otherwise JMRI
-     * sees :X0701xxxxN... instead of :X10701xxxN... and ignores it. */
+     * sees :X0701xxxxN... instead of :X10701xxxN... and ignores it.
+     *
+     * Per S-9.7.2.1.2 the AMD data field contains ONLY the 6-byte Node ID
+     * of the source node - the 12-bit alias already lives in the CAN
+     * identifier's variable field.  Prefixing the alias into the payload
+     * (the previous behaviour) made JMRI learn a bogus Node ID
+     * (alias + Node ID concatenated) for every announced node. */
     uint32_t can_id = RESERVED_TOP_BIT | CAN_CONTROL_FRAME_AMD |
                       ((uint32_t)alias & 0x0FFFu);
     static usb_gridconnect_buffer_t gc_buffer = {0};
-    uint8_t data[8];
-    data[0] = (uint8_t)((alias >> 8) & 0xFF);
-    data[1] = (uint8_t)(alias & 0xFF);
+    uint8_t data[6];
     for (int i = 0; i < 6; i++)
-        data[2 + i] = (uint8_t)(node_id >> ((5 - i) * 8));
-    uint16_t len = OpenLcbUsbGridConnect_encode_raw(can_id, data, 8, &gc_buffer);
+        data[i] = (uint8_t)(node_id >> ((5 - i) * 8));
+    uint16_t len = OpenLcbUsbGridConnect_encode_raw(can_id, data, 6, &gc_buffer);
     if (len == 0)
         return;
 #if ENABLE_DEBUG_TEXT_LOGS
@@ -438,14 +442,59 @@ static void _forward_to_thread(openlcb_msg_t *msg) {
     _free(fwd);
 }
 
+/* Record an alias -> Node ID mapping.  Caller must hold the lock.
+ * Removes any stale entry for the same Node ID under a different alias
+ * (host reconnected with a new alias), never overwrites a local node's
+ * own alias, and marks the AMD as already emitted (we learned it from the
+ * host, we must not echo it back as if it were a bridged node). */
+static void _learn_alias_locked(uint16_t alias, node_id_t node_id) {
+    if (alias == 0 || node_id == 0)
+        return;
+    openlcb_node_t *ln = OpenLcbNode_get_first(0);
+    while (ln) {
+        if (ln->alias == alias)
+            return;
+        ln = OpenLcbNode_get_next(0);
+    }
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (_alias_map[i].valid && _alias_map[i].node_id == node_id &&
+            _alias_map[i].alias != alias) {
+            _alias_map[i].valid = false;
+        }
+    }
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (_alias_map[i].valid && _alias_map[i].alias == alias) {
+            _alias_map[i].node_id = node_id;
+            _alias_map[i].amd_emitted = true;
+            return;
+        }
+    }
+    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+        if (!_alias_map[i].valid) {
+            _alias_map[i].valid = true;
+            _alias_map[i].alias = alias;
+            _alias_map[i].node_id = node_id;
+            _alias_map[i].amd_emitted = true;
+            return;
+        }
+    }
+}
+
 /* Learn an alias -> Node ID mapping from an incoming AMD control frame
- * (:X1<07 01><alias>N<alias><node-id>;).  JMRI announces its own alias this
- * way at connect time; without learning it, addressed replies to JMRI
- * would carry dest_id 0 and an unresolvable dest alias.  Returns true if
- * the frame was an AMD. */
+ * (:X1<07 01><alias>N<node-id>;).  Per S-9.7.2.1.2 the AMD data field is
+ * ONLY the 6-byte Node ID - the alias lives in the CAN identifier, so the
+ * alias is taken from the identifier and the Node ID from the payload.
+ * JMRI announces its own alias this way at connect time; without learning
+ * it, addressed replies to JMRI would carry dest_id 0 and an unresolvable
+ * dest alias.  Returns true if the frame was an AMD. */
 static bool _try_learn_amd(const char *frame) {
     if (!frame || frame[0] != ':' || (frame[1] != 'X' && frame[1] != 'x'))
         return false;
+    /* Parse the 8 hex identifier chars up front so the payload length can
+     * be validated before reading Node ID bytes off the end of the frame. */
+    size_t len = strlen(frame);
+    if (len < 11 + 12 + 1)
+        return false; /* too short for ':' X 8hex 'N' 12hex ';' */
     uint32_t id = 0;
     for (int i = 0; i < 8; i++) {
         char c = frame[2 + i];
@@ -463,11 +512,11 @@ static bool _try_learn_amd(const char *frame) {
     if ((id & 0x00FFF000u) != (uint32_t)CAN_CONTROL_FRAME_AMD)
         return false;
     uint16_t alias = (uint16_t)(id & 0x0FFFu);
-    /* Data: alias(2) + Node ID(6) as hex starting at offset 11. */
+    /* Data: 6-byte Node ID (12 hex chars) starting at offset 11. */
     node_id_t node_id = 0;
     for (int i = 0; i < 6; i++) {
-        char hi = frame[11 + 4 + i * 2];
-        char lo = frame[12 + 4 + i * 2];
+        char hi = frame[11 + i * 2];
+        char lo = frame[12 + i * 2];
         uint32_t vhi, vlo;
         if (hi >= '0' && hi <= '9') vhi = (uint32_t)(hi - '0');
         else if (hi >= 'A' && hi <= 'F') vhi = (uint32_t)(hi - 'A' + 10);
@@ -481,32 +530,14 @@ static bool _try_learn_amd(const char *frame) {
     }
     if (node_id == 0 || alias == 0)
         return true;
-    /* Never overwrite a local node's own mapping. */
-    openlcb_node_t *local_node = OpenLcbNode_get_first(0);
-    while (local_node) {
-        if (local_node->alias == alias)
-            return true;
-        local_node = OpenLcbNode_get_next(0);
-    }
+#if ENABLE_DEBUG_TEXT_LOGS
+#ifdef ARDUINO_COMPATIBLE
+    Serial.printf("[USB-GW] learn AMD alias=0x%03X node=0x%012llX\n", alias,
+                  (unsigned long long)node_id);
+#endif
+#endif
     _lock();
-    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
-        if (_alias_map[i].valid && _alias_map[i].alias == alias) {
-            _alias_map[i].node_id = node_id;
-            _alias_map[i].amd_emitted = true;
-            _unlock();
-            return true;
-        }
-    }
-    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
-        if (!_alias_map[i].valid) {
-            _alias_map[i].valid = true;
-            _alias_map[i].alias = alias;
-            _alias_map[i].node_id = node_id;
-            _alias_map[i].amd_emitted = true;
-            _unlock();
-            return true;
-        }
-    }
+    _learn_alias_locked(alias, node_id);
     _unlock();
     return true;
 }
@@ -609,6 +640,29 @@ void usb_gw_process_byte(uint8_t byte) {
                 }
 
                 _lock();
+                /* Learn the host's alias -> Node ID from its self-Verified
+                 * frame.  JMRI sends Verified at connect; without learning
+                 * it here, host traffic forwarded onto Thread carries
+                 * source_id 0 and peer replies addressed to it cannot be
+                 * encoded back (dest_alias 0), silently dropping them. */
+                if ((msg->mti == MTI_VERIFIED_NODE_ID ||
+                     msg->mti == MTI_VERIFIED_NODE_ID_SIMPLE) &&
+                    msg->payload_count >= 6 && msg->payload &&
+                    msg->source_alias != 0) {
+                    node_id_t verified_id = 0;
+                    for (int i = 0; i < 6; i++) {
+                        verified_id =
+                            (verified_id << 8) | (node_id_t)(*msg->payload)[i];
+                    }
+#if ENABLE_DEBUG_TEXT_LOGS
+#ifdef ARDUINO_COMPATIBLE
+                    Serial.printf("[USB-GW] learn Verified alias=0x%03X node=0x%012llX\n",
+                                  msg->source_alias,
+                                  (unsigned long long)verified_id);
+#endif
+#endif
+                    _learn_alias_locked(msg->source_alias, verified_id);
+                }
                 node_id_t src_node = _node_for_alias_locked(msg->source_alias);
                 if (src_node != 0)
                     msg->source_id = src_node;
@@ -666,6 +720,37 @@ void usb_gw_process_byte(uint8_t byte) {
                                                           local_alias);
                         }
                         local_node = OpenLcbNode_get_next(0);
+                    }
+                    /* Remote nodes bridged over the Thread mesh must also
+                     * re-announce themselves on VNI Global.  JMRI learns a
+                     * node's alias only from the AMD frame; without this, a
+                     * node first seen at boot (which JMRI misses) can never
+                     * be addressed here, so SNIP/PIP/CDI silently fail on
+                     * it.  Emit an unconditional AMD for every known remote
+                     * alias. */
+                    for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
+                        if (!_alias_map[i].valid || _alias_map[i].node_id == 0)
+                            continue;
+                        /* Skip the host's own mapping (the source of this
+                         * VNI): JMRI already knows that alias and emitting
+                         * a self-AMD is duplicate/confusing noise. */
+                        if (_alias_map[i].alias == msg->source_alias)
+                            continue;
+                        /* Skip local nodes (already announced above). */
+                        bool already_local = false;
+                        openlcb_node_t *ln = OpenLcbNode_get_first(0);
+                        while (ln) {
+                            if (ln->id == _alias_map[i].node_id &&
+                                ln->alias == _alias_map[i].alias) {
+                                already_local = true;
+                                break;
+                            }
+                            ln = OpenLcbNode_get_next(0);
+                        }
+                        if (already_local)
+                            continue;
+                        _emit_amd_frame(_alias_map[i].alias,
+                                        _alias_map[i].node_id);
                     }
                     _emit_producer_identified_events();
                 }
