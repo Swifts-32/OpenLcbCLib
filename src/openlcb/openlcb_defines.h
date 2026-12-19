@@ -1146,6 +1146,13 @@ extern "C" {
     /** @brief Maximum length of user description (64 bytes including null) */
 #define CONFIG_MEM_ACDI_USER_DESCRIPTION_LEN 64
 
+    /** @brief Total length of the ACDI user space image
+     *         (1 version + 63 name + 64 description = 128 bytes) */
+#define CONFIG_MEM_ACDI_USER_SPACE_LEN 128
+
+    /** @brief Highest valid address in the ACDI user space (zero indexed) */
+#define CONFIG_MEM_ACDI_USER_SPACE_HIGHEST_ADDRESS (CONFIG_MEM_ACDI_USER_SPACE_LEN - 1)
+
     /** @brief Offset of user name in Configuration Memory (0xFD) address space */
 #define CONFIG_MEM_CONFIG_USER_NAME_OFFSET 0x00000000
 

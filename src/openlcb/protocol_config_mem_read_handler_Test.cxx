@@ -1948,8 +1948,37 @@ TEST(ProtocolConfigMemReadHandler, read_request_acdi_user)
     incoming_msg->payload_count = 8;
 
     config_mem_read_request_info.encoding = ADDRESS_SPACE_IN_BYTE_6;
-    config_mem_read_request_info.address = CONFIG_MEM_ACDI_USER_NAME_ADDRESS + 1; // Invalid Address
+    config_mem_read_request_info.address = CONFIG_MEM_ACDI_USER_NAME_ADDRESS + 1; // Mid-field read: served from the synthesized ACDI user image
     config_mem_read_request_info.bytes = CONFIG_MEM_ACDI_USER_NAME_LEN;
+    config_mem_read_request_info.data_start = 7;
+    config_mem_read_request_info.space_info = nullptr;
+    config_mem_read_request_info.read_space_func = nullptr;
+
+    _reset_variables();
+    ProtocolConfigMemReadHandler_read_request_acdi_user(&statemachine_info, &config_mem_read_request_info);
+
+    EXPECT_TRUE(statemachine_info.outgoing_msg_info.valid);
+    EXPECT_EQ(statemachine_info.outgoing_msg_info.msg_ptr->mti, MTI_DATAGRAM);
+    EXPECT_EQ(*statemachine_info.outgoing_msg_info.msg_ptr->payload[0], CONFIG_MEM_CONFIGURATION);
+    EXPECT_EQ(*statemachine_info.outgoing_msg_info.msg_ptr->payload[1], CONFIG_MEM_READ_REPLY_OK_SPACE_IN_BYTE_6);
+    EXPECT_EQ(statemachine_info.outgoing_msg_info.msg_ptr->payload_count, 7 + CONFIG_MEM_ACDI_USER_NAME_LEN);
+    // The mock config_memory_read fills with 0x34, so the synthesized slice is 0x34-filled.
+    EXPECT_EQ(*statemachine_info.outgoing_msg_info.msg_ptr->payload[7], 0x34);
+
+    // ************************************************************************
+    // Address past the end of the 128-byte ACDI user space is rejected.
+    // ************************************************************************
+
+    *incoming_msg->payload[0] = CONFIG_MEM_CONFIGURATION;
+    *incoming_msg->payload[1] = CONFIG_MEM_READ_SPACE_IN_BYTE_6;
+    OpenLcbUtilities_copy_dword_to_openlcb_payload(incoming_msg, CONFIG_MEM_ACDI_USER_SPACE_LEN, 2); // Invalid Address
+    *incoming_msg->payload[6] = CONFIG_MEM_SPACE_ACDI_USER_ACCESS;
+    *incoming_msg->payload[7] = 1;
+    incoming_msg->payload_count = 8;
+
+    config_mem_read_request_info.encoding = ADDRESS_SPACE_IN_BYTE_6;
+    config_mem_read_request_info.address = CONFIG_MEM_ACDI_USER_SPACE_LEN; // Invalid Address
+    config_mem_read_request_info.bytes = 1;
     config_mem_read_request_info.data_start = 7;
     config_mem_read_request_info.space_info = nullptr;
     config_mem_read_request_info.read_space_func = nullptr;

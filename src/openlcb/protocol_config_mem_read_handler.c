@@ -50,6 +50,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "openlcb_types.h"
 #include "openlcb_utilities.h"
@@ -512,7 +513,129 @@ void ProtocolConfigMemReadHandler_read_request_acdi_user(openlcb_statemachine_in
 
         default:
 
-            OpenLcbUtilities_load_config_mem_reply_read_fail_message_header(statemachine_info, config_mem_read_request_info, ERROR_PERMANENT_CONFIG_MEM_ADDRESS_SPACE_UNKNOWN);
+            /* Reads that do not start exactly at a field base address are
+             * served by synthesizing the 128-byte ACDI user image and
+             * slicing it:
+             *   [0]        user version byte
+             *   [1..63]    user name        (config memory offset 0)
+             *   [64..127]  user description (config memory offset 63)
+             * Clients commonly read from offset 0 with a large count
+             * (spanning version + name); rejecting those with "address
+             * space unknown" made the user name unreadable via ACDI. */
+
+            if ((config_mem_read_request_info->address <= CONFIG_MEM_ACDI_USER_SPACE_HIGHEST_ADDRESS) &&
+                _interface->config_memory_read) {
+
+                uint8_t acdi_user_image[CONFIG_MEM_ACDI_USER_SPACE_LEN];
+
+                memset(acdi_user_image, 0, sizeof(acdi_user_image));
+
+                acdi_user_image[CONFIG_MEM_ACDI_USER_VERSION_ADDRESS] =
+                        statemachine_info->openlcb_node->parameters->snip.user_version;
+
+                configuration_memory_buffer_t configuration_memory_buffer;
+
+                /* User name: 63 bytes starting at image offset 1. */
+                for (uint16_t i = 0;
+                     i < (uint16_t)sizeof(configuration_memory_buffer_t);
+                     i++) {
+
+                    configuration_memory_buffer[i] = 0x00;
+
+                }
+
+                uint32_t data_address = CONFIG_MEM_CONFIG_USER_NAME_OFFSET;
+
+                if (statemachine_info->openlcb_node->parameters->address_space_config_memory.low_address_valid) {
+
+                    data_address = data_address + statemachine_info->openlcb_node->parameters->address_space_config_memory.low_address;
+
+                }
+
+                _interface->config_memory_read(statemachine_info->openlcb_node, data_address, CONFIG_MEM_ACDI_USER_NAME_LEN, &configuration_memory_buffer);
+
+                bool null_found = false;
+
+                for (uint16_t i = 0; i < CONFIG_MEM_ACDI_USER_NAME_LEN; i++) {
+
+                    acdi_user_image[CONFIG_MEM_ACDI_USER_NAME_ADDRESS + i] = configuration_memory_buffer[i];
+
+                    if (configuration_memory_buffer[i] == 0x00) {
+
+                        null_found = true;
+
+                    }
+
+                }
+
+                if (!null_found) {
+
+                    /* Keep the string inside its field, mirroring how the
+                     * SNIP loaders clamp strings to the field width. */
+                    acdi_user_image[CONFIG_MEM_ACDI_USER_NAME_ADDRESS + CONFIG_MEM_ACDI_USER_NAME_LEN - 1] = 0x00;
+
+                }
+
+                /* User description: 64 bytes starting at image offset 64. */
+                for (uint16_t i = 0;
+                     i < (uint16_t)sizeof(configuration_memory_buffer_t);
+                     i++) {
+
+                    configuration_memory_buffer[i] = 0x00;
+
+                }
+
+                data_address = CONFIG_MEM_CONFIG_USER_DESCRIPTION_OFFSET;
+
+                if (statemachine_info->openlcb_node->parameters->address_space_config_memory.low_address_valid) {
+
+                    data_address = data_address + statemachine_info->openlcb_node->parameters->address_space_config_memory.low_address;
+
+                }
+
+                _interface->config_memory_read(statemachine_info->openlcb_node, data_address, CONFIG_MEM_ACDI_USER_DESCRIPTION_LEN, &configuration_memory_buffer);
+
+                null_found = false;
+
+                for (uint16_t i = 0; i < CONFIG_MEM_ACDI_USER_DESCRIPTION_LEN; i++) {
+
+                    acdi_user_image[CONFIG_MEM_ACDI_USER_DESCRIPTION_ADDRESS + i] = configuration_memory_buffer[i];
+
+                    if (configuration_memory_buffer[i] == 0x00) {
+
+                        null_found = true;
+
+                    }
+
+                }
+
+                if (!null_found) {
+
+                    acdi_user_image[CONFIG_MEM_ACDI_USER_DESCRIPTION_ADDRESS + CONFIG_MEM_ACDI_USER_DESCRIPTION_LEN - 1] = 0x00;
+
+                }
+
+                /* Copy the requested slice, clamped to the image. */
+                uint32_t offset = config_mem_read_request_info->address;
+                uint16_t slice_len = config_mem_read_request_info->bytes;
+
+                if (offset + slice_len > CONFIG_MEM_ACDI_USER_SPACE_LEN) {
+
+                    slice_len = (uint16_t) (CONFIG_MEM_ACDI_USER_SPACE_LEN - offset);
+
+                }
+
+                OpenLcbUtilities_copy_byte_array_to_openlcb_payload(
+                        statemachine_info->outgoing_msg_info.msg_ptr,
+                        &acdi_user_image[offset],
+                        config_mem_read_request_info->data_start,
+                        slice_len);
+
+            } else {
+
+                OpenLcbUtilities_load_config_mem_reply_read_fail_message_header(statemachine_info, config_mem_read_request_info, ERROR_PERMANENT_CONFIG_MEM_OUT_OF_BOUNDS_INVALID_ADDRESS);
+
+            }
 
             break;
 
