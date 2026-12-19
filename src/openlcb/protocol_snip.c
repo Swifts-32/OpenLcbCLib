@@ -92,7 +92,18 @@ void ProtocolSnip_initialize(const interface_openlcb_protocol_snip_t *interface_
 static void _process_snip_string(openlcb_msg_t *outgoing_msg, uint16_t *payload_offset, const char *str, uint16_t max_str_len, uint16_t byte_count) {
 
     bool result_is_null_terminated = false;
-    uint16_t string_length = strlen(str);
+
+    /* Bounded length scan: str may point into a fixed-size
+     * char[max_str_len] field (e.g. node_parameters snip strings) that
+     * holds no terminator when completely full, so strlen() would read
+     * past the field into adjacent struct members. */
+    uint16_t string_length = 0;
+
+    while ((string_length < max_str_len) && (str[string_length] != '\0')) {
+
+        string_length++;
+
+    }
 
     if (string_length > max_str_len - 1) {
 

@@ -1115,11 +1115,12 @@ TEST(ProtocolSnip, process_string_exceeds_max_length)
     _reset_variables();
     _global_initialize();
 
-    // Create a node with a name that's too long (41+ chars for LEN_SNIP_NAME_BUFFER = 41)
+    // Create a node with a completely full (unterminated) model field.
+    // snip.model is LEN_SNIP_MODEL_BUFFER (41) bytes, so the longest
+    // possible content is 41 chars with NO terminator - strcpy() of a
+    // longer literal would overflow the field (and abort under _FORTIFY).
     node_parameters_t params_long_name = _node_parameters_main_node;
-    // Name buffer is 41, so valid string is max 40 chars. We have exactly 40.
-    // Let's use model which is also 41 buffer, with a string longer than 40
-    strcpy(params_long_name.snip.model, "01234567890123456789012345678901234567890123456789");  // 50 chars > 40
+    memset(params_long_name.snip.model, 'x', LEN_SNIP_MODEL_BUFFER);
 
     openlcb_node_t *node1 = OpenLcbNode_allocate(DEST_ID, &params_long_name);
     openlcb_msg_t *msg = OpenLcbBufferStore_allocate_buffer(BASIC);
