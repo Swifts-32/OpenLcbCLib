@@ -1076,6 +1076,17 @@ void ProtocolEventTransport_handle_events_identify(openlcb_statemachine_info_t *
 
     }
 
+    /* Reset enumerators for a fresh Identify Events request.
+     * The enumerate flag from the incoming message indicates this is a new request. */
+    if (!statemachine_info->incoming_msg_info.enumerate) {
+        statemachine_info->openlcb_node->producers.enumerator.running = false;
+        statemachine_info->openlcb_node->producers.enumerator.enum_index = 0;
+        statemachine_info->openlcb_node->producers.enumerator.range_enum_index = 0;
+        statemachine_info->openlcb_node->consumers.enumerator.running = false;
+        statemachine_info->openlcb_node->consumers.enumerator.enum_index = 0;
+        statemachine_info->openlcb_node->consumers.enumerator.range_enum_index = 0;
+    }
+
     if (_identify_producers(statemachine_info)) {
 
         return;

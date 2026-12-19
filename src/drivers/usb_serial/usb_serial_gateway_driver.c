@@ -47,6 +47,70 @@
 /* ---- Alias mapping: Node ID <-> 12-bit CAN alias ---- */
 #define USB_GW_MAX_ALIASES 16
 
+/* LRU cache for Identify Events deduplication (source_id + MTI) */
+#define USB_GW_IDENTIFY_CACHE_SIZE 16
+typedef struct {
+    node_id_t source_id;
+    uint16_t mti;
+    uint32_t timestamp;
+    bool valid;
+} identify_cache_entry_t;
+static identify_cache_entry_t _identify_cache[USB_GW_IDENTIFY_CACHE_SIZE];
+static uint8_t _identify_cache_head = 0;
+
+static bool _identify_cache_check_and_add(node_id_t source_id, uint16_t mti, uint32_t tick) {
+    /* Check if already in cache */
+    for (uint8_t i = 0; i < USB_GW_IDENTIFY_CACHE_SIZE; i++) {
+        if (_identify_cache[i].valid &&
+            _identify_cache[i].source_id == source_id &&
+            _identify_cache[i].mti == mti) {
+            return true; /* Already seen */
+        }
+    }
+    /* Add to cache (circular buffer) */
+    _identify_cache[_identify_cache_head].source_id = source_id;
+    _identify_cache[_identify_cache_head].mti = mti;
+    _identify_cache[_identify_cache_head].timestamp = tick;
+    _identify_cache[_identify_cache_head].valid = true;
+    _identify_cache_head = (_identify_cache_head + 1) % USB_GW_IDENTIFY_CACHE_SIZE;
+    return false;
+}
+
+/* LRU cache for general message bridging deduplication (MTI + event_id + source_id) */
+#define USB_GW_BRIDGE_CACHE_SIZE 32
+typedef struct {
+    uint16_t mti;
+    event_id_t event_id;
+    node_id_t source_id;
+    uint32_t timestamp;
+    bool valid;
+} bridge_cache_entry_t;
+static bridge_cache_entry_t _bridge_cache[USB_GW_BRIDGE_CACHE_SIZE];
+static uint8_t _bridge_cache_head = 0;
+
+static bool _bridge_cache_check_and_add(uint16_t mti, event_id_t event_id, node_id_t source_id, uint32_t tick) {
+    /* Only cache event-bearing messages */
+    if (event_id == 0)
+        return false;
+    /* Check if already in cache */
+    for (uint8_t i = 0; i < USB_GW_BRIDGE_CACHE_SIZE; i++) {
+        if (_bridge_cache[i].valid &&
+            _bridge_cache[i].mti == mti &&
+            _bridge_cache[i].event_id == event_id &&
+            _bridge_cache[i].source_id == source_id) {
+            return true; /* Already bridged recently */
+        }
+    }
+    /* Add to cache (circular buffer) */
+    _bridge_cache[_bridge_cache_head].mti = mti;
+    _bridge_cache[_bridge_cache_head].event_id = event_id;
+    _bridge_cache[_bridge_cache_head].source_id = source_id;
+    _bridge_cache[_bridge_cache_head].timestamp = tick;
+    _bridge_cache[_bridge_cache_head].valid = true;
+    _bridge_cache_head = (_bridge_cache_head + 1) % USB_GW_BRIDGE_CACHE_SIZE;
+    return false;
+}
+
 typedef struct {
     node_id_t node_id;
     uint16_t alias;
@@ -395,6 +459,14 @@ static void _forward_to_thread(openlcb_msg_t *msg) {
     if (!msg)
         return;
 
+    /* Skip forwarding Identify Events (global 0x0970 and dest 0x0968) from USB to Thread.
+     * These are handled by the local stack; forwarding to Thread would cause the
+     * local node to receive them again via bridge_from_thread, generating duplicate
+     * Identified responses. */
+    if (msg->mti == MTI_EVENTS_IDENTIFY || msg->mti == MTI_EVENTS_IDENTIFY_DEST) {
+        return;
+    }
+
     /* Check if message is addressed to a local node (by ID or alias).
      * The alias map may not yet have the local node's ID populated
      * (node_id=0 initially), so we must check both the node list and
@@ -427,6 +499,18 @@ static void _forward_to_thread(openlcb_msg_t *msg) {
 
     if (msg->dest_alias != 0) {
         return; /* addressed but unresolvable - do not broadcast it */
+    }
+
+    /* Deduplicate bridged messages to prevent USB <-> Thread echo loops */
+    if (_interface && _interface->get_current_tick) {
+        event_id_t event_id = 0;
+        if (msg->payload_count >= 8 && msg->payload) {
+            event_id = OpenLcbUtilities_extract_event_id_from_openlcb_payload(msg);
+        }
+        if (_bridge_cache_check_and_add(msg->mti, event_id, msg->source_id,
+                                        _interface->get_current_tick())) {
+            return; /* Already bridged recently */
+        }
     }
 
     payload_type_enum ptype;
@@ -868,6 +952,18 @@ void UsbSerialGatewayDriver_bridge_from_thread(openlcb_msg_t *msg) {
     }
 
     msg->dest_transport = TRANSPORT_USB;
+
+    /* Deduplicate bridged messages to prevent Thread <-> USB echo loops */
+    if (_interface && _interface->get_current_tick) {
+        event_id_t event_id = 0;
+        if (msg->payload_count >= 8 && msg->payload) {
+            event_id = OpenLcbUtilities_extract_event_id_from_openlcb_payload(msg);
+        }
+        if (_bridge_cache_check_and_add(msg->mti, event_id, msg->source_id,
+                                        _interface->get_current_tick())) {
+            return; /* Already bridged recently */
+        }
+    }
 
 #if ENABLE_DEBUG_TEXT_LOGS
 #ifdef ARDUINO_COMPATIBLE
