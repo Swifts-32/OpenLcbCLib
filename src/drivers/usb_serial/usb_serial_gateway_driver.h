@@ -55,6 +55,7 @@ typedef struct {
     openlcb_msg_t *(*push_to_fifo)(openlcb_msg_t *msg);
     void (*lock_shared_resources)(void);
     void (*unlock_shared_resources)(void);
+    uint8_t (*get_current_tick)(void);
 } usb_serial_gateway_interface_t;
 
 #ifdef __cplusplus
