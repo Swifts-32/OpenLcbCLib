@@ -37,6 +37,7 @@
 #include "openlcb/openlcb_defines.h"
 #include "openlcb/openlcb_node.h"
 #include "openlcb/openlcb_utilities.h"
+#include "openlcb/openlcb_config.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -394,6 +395,11 @@ void UsbSerialGatewayDriver_poll_rx(void) {
 static void _forward_to_thread(openlcb_msg_t *msg) {
     if (!msg)
         return;
+    /* Never inject a frame with an unresolved source onto Thread.  Node ID
+     * zero is not a valid OpenLCB source; the host is being asked to
+     * identify itself instead. */
+    if (msg->source_id == 0)
+        return;
 
     /* Skip forwarding Identify Events (global 0x0970 and dest 0x0968) from USB to Thread.
      * These are handled by the local stack; forwarding to Thread would cause the
@@ -621,6 +627,37 @@ static bool _try_answer_ame(const char *frame) {
     return true; /* Was an AME, just not for a known alias */
 }
 
+/* Ask the host to identify itself when we see an alias with no Node ID.
+ * A gateway cannot put a valid source Node ID on another link without this
+ * mapping.  Rate-limited for the most recently queried alias so an
+ * unresponsive host cannot cause a burst of enquiries. */
+static void _request_host_node_id(uint16_t host_alias) {
+    if (host_alias == 0)
+        return;
+    static uint16_t last_alias = 0;
+    static uint8_t last_tick = 0;
+    uint8_t now = OpenLcbConfig_get_global_100ms_tick();
+    if (host_alias == last_alias && (uint8_t)(now - last_tick) < 20)
+        return;
+    last_alias = host_alias;
+    last_tick = now;
+
+    uint16_t src_alias = 1;
+    openlcb_node_t *local = OpenLcbNode_get_first(0);
+    if (local && local->alias != 0)
+        src_alias = local->alias;
+
+    uint32_t can_id = 0x19000000u |
+                      ((uint32_t)MTI_VERIFY_NODE_ID_ADDRESSED << 12) |
+                      (src_alias & 0x0FFFu);
+    uint8_t data[2] = {(uint8_t)((host_alias >> 8) & 0x0Fu),
+                       (uint8_t)(host_alias & 0xFFu)};
+    static usb_gridconnect_buffer_t gc_buffer = {0};
+    uint16_t len = OpenLcbUsbGridConnect_encode_raw(can_id, data, 2, &gc_buffer);
+    if (len)
+        serial_bridge_write((const char *)gc_buffer, len);
+}
+
 /* Process one byte from the USB Serial stream through the GridConnect parser.
  * Called from Esp32SerialGatewayDrivers_poll_rx() (C++ context) for each
  * byte read from Serial.  Runs the GridConnect decoder and, when a complete
@@ -672,6 +709,7 @@ void usb_gw_process_byte(uint8_t byte) {
                     _vni_global_received = true;
                 }
 
+                uint16_t unknown_host_alias = 0;
                 _lock();
                 /* Learn the host's alias -> Node ID from its self-Verified
                  * frame.  JMRI sends Verified at connect; without learning
@@ -699,6 +737,8 @@ void usb_gw_process_byte(uint8_t byte) {
                 node_id_t src_node = _node_for_alias_locked(msg->source_alias);
                 if (src_node != 0)
                     msg->source_id = src_node;
+                else if (msg->source_alias != 0)
+                    unknown_host_alias = msg->source_alias;
                 if (msg->dest_alias != 0 && msg->dest_id == 0) {
                     node_id_t dst_node =
                         _node_for_alias_locked(msg->dest_alias);
@@ -719,6 +759,15 @@ void usb_gw_process_byte(uint8_t byte) {
 #endif
 #endif
                 _unlock();
+
+                /* Ask a host whose Node ID we have not learned yet to
+                 * identify itself.  Serial I/O must happen outside the
+                 * shared-resource lock.  Until it answers, the forward
+                 * function drops its traffic rather than putting source_id
+                 * zero onto Thread. */
+                if (unknown_host_alias != 0) {
+                    _request_host_node_id(unknown_host_alias);
+                }
 
                 /* Gateway behaviour: propagate host (JMRI) traffic onto the
                  * Thread mesh.  The message is still owned by the FIFO (same
