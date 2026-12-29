@@ -47,70 +47,6 @@
 /* ---- Alias mapping: Node ID <-> 12-bit CAN alias ---- */
 #define USB_GW_MAX_ALIASES 16
 
-/* LRU cache for Identify Events deduplication (source_id + MTI) */
-#define USB_GW_IDENTIFY_CACHE_SIZE 16
-typedef struct {
-    node_id_t source_id;
-    uint16_t mti;
-    uint32_t timestamp;
-    bool valid;
-} identify_cache_entry_t;
-static identify_cache_entry_t _identify_cache[USB_GW_IDENTIFY_CACHE_SIZE];
-static uint8_t _identify_cache_head = 0;
-
-static bool _identify_cache_check_and_add(node_id_t source_id, uint16_t mti, uint32_t tick) {
-    /* Check if already in cache */
-    for (uint8_t i = 0; i < USB_GW_IDENTIFY_CACHE_SIZE; i++) {
-        if (_identify_cache[i].valid &&
-            _identify_cache[i].source_id == source_id &&
-            _identify_cache[i].mti == mti) {
-            return true; /* Already seen */
-        }
-    }
-    /* Add to cache (circular buffer) */
-    _identify_cache[_identify_cache_head].source_id = source_id;
-    _identify_cache[_identify_cache_head].mti = mti;
-    _identify_cache[_identify_cache_head].timestamp = tick;
-    _identify_cache[_identify_cache_head].valid = true;
-    _identify_cache_head = (_identify_cache_head + 1) % USB_GW_IDENTIFY_CACHE_SIZE;
-    return false;
-}
-
-/* LRU cache for general message bridging deduplication (MTI + event_id + source_id) */
-#define USB_GW_BRIDGE_CACHE_SIZE 32
-typedef struct {
-    uint16_t mti;
-    event_id_t event_id;
-    node_id_t source_id;
-    uint32_t timestamp;
-    bool valid;
-} bridge_cache_entry_t;
-static bridge_cache_entry_t _bridge_cache[USB_GW_BRIDGE_CACHE_SIZE];
-static uint8_t _bridge_cache_head = 0;
-
-static bool _bridge_cache_check_and_add(uint16_t mti, event_id_t event_id, node_id_t source_id, uint32_t tick) {
-    /* Only cache event-bearing messages */
-    if (event_id == 0)
-        return false;
-    /* Check if already in cache */
-    for (uint8_t i = 0; i < USB_GW_BRIDGE_CACHE_SIZE; i++) {
-        if (_bridge_cache[i].valid &&
-            _bridge_cache[i].mti == mti &&
-            _bridge_cache[i].event_id == event_id &&
-            _bridge_cache[i].source_id == source_id) {
-            return true; /* Already bridged recently */
-        }
-    }
-    /* Add to cache (circular buffer) */
-    _bridge_cache[_bridge_cache_head].mti = mti;
-    _bridge_cache[_bridge_cache_head].event_id = event_id;
-    _bridge_cache[_bridge_cache_head].source_id = source_id;
-    _bridge_cache[_bridge_cache_head].timestamp = tick;
-    _bridge_cache[_bridge_cache_head].valid = true;
-    _bridge_cache_head = (_bridge_cache_head + 1) % USB_GW_BRIDGE_CACHE_SIZE;
-    return false;
-}
-
 typedef struct {
     node_id_t node_id;
     uint16_t alias;
@@ -497,20 +433,10 @@ static void _forward_to_thread(openlcb_msg_t *msg) {
         return; /* Local stack will handle it */
     }
 
-    if (msg->dest_alias != 0) {
-        return; /* addressed but unresolvable - do not broadcast it */
-    }
-
-    /* Deduplicate bridged messages to prevent USB <-> Thread echo loops */
-    if (_interface && _interface->get_current_tick) {
-        event_id_t event_id = 0;
-        if (msg->payload_count >= 8 && msg->payload) {
-            event_id = OpenLcbUtilities_extract_event_id_from_openlcb_payload(msg);
-        }
-        if (_bridge_cache_check_and_add(msg->mti, event_id, msg->source_id,
-                                        _interface->get_current_tick())) {
-            return; /* Already bridged recently */
-        }
+    if (msg->dest_id == 0 && msg->dest_alias != 0) {
+        /* Addressed frame whose destination alias could not be resolved to a
+         * Node ID.  Do not turn it into a broadcast on the other link. */
+        return;
     }
 
     payload_type_enum ptype;
@@ -901,41 +827,35 @@ void UsbSerialGatewayDriver_bridge_from_thread(openlcb_msg_t *msg) {
 #endif
     }
 
-    /* Bridge ALL messages (including multicast/global: 0x0100 Init Complete,
-     * 0x0490 Verify Node ID Global, PCER, etc.) so JMRI can discover nodes. */
+    /* Never mutate the message owned by the OpenLCB receive FIFO.  A gateway
+     * translates into a local view carrying aliases for this USB segment. */
+    openlcb_msg_t out = *msg;
 
-    /* Assign/lookup alias for the source node */
+    /* Assign/lookup alias for the source node on this USB link. */
     _lock();
     uint16_t src_alias = _alias_for_node_locked_assign(msg->source_id);
     if (src_alias == 0) {
         _unlock();
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-        Serial.println("[USB-GW] bridge_from_thread: alias assign failed (table full)");
-#endif
-#endif
         return;
     }
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-    Serial.printf("[USB-GW] bridge_from_thread: assigned src_alias=0x%03X\n", src_alias);
-#endif
-#endif
-    msg->source_alias = src_alias;
 
-    /* Thread messages carry dest_id but no dest alias; a CAN addressed
-     * frame needs the destination alias in its data, so resolve/assign
-     * it from the same alias map (this finds JMRI's learned alias for
-     * messages addressed to JMRI). */
-    if (msg->dest_id != 0 && msg->dest_alias == 0) {
-        msg->dest_alias = _alias_for_node_locked_assign(msg->dest_id);
+    /* An addressed frame needs the destination's alias from this USB link.
+     * Look it up only: allocating a fresh alias for the destination would
+     * produce a frame addressed to an alias the host has never used, and
+     * the host would silently discard the reply.  If it is unknown, drop
+     * the frame and let Verify Node ID resolve it. */
+    uint16_t dst_alias = 0;
+    if (msg->dest_id != 0) {
+        dst_alias = _alias_for_node_locked(msg->dest_id);
+        if (dst_alias == 0) {
+            _unlock();
+            return;
+        }
     }
 
-    /* Emit AMD only if not already emitted for this alias.
-     * Decided under the lock, emitted AFTER unlocking: _emit_amd_frame()
-     * does blocking serial I/O and the shared-resource lock is an
-     * interrupts-off critical section (doing USB TX inside it can starve
-     * the USB ISR and trip the interrupt watchdog). */
+    /* Emit AMD only if not already emitted for this alias.  Decided under
+     * the lock, emitted after unlocking because serial output may wait for
+     * USB backpressure. */
     bool emit_amd = false;
     for (uint8_t i = 0; i < USB_GW_MAX_ALIASES; i++) {
         if (_alias_map[i].valid && _alias_map[i].alias == src_alias &&
@@ -951,26 +871,10 @@ void UsbSerialGatewayDriver_bridge_from_thread(openlcb_msg_t *msg) {
         _emit_amd_frame(src_alias, msg->source_id);
     }
 
-    msg->dest_transport = TRANSPORT_USB;
-
-    /* Deduplicate bridged messages to prevent Thread <-> USB echo loops */
-    if (_interface && _interface->get_current_tick) {
-        event_id_t event_id = 0;
-        if (msg->payload_count >= 8 && msg->payload) {
-            event_id = OpenLcbUtilities_extract_event_id_from_openlcb_payload(msg);
-        }
-        if (_bridge_cache_check_and_add(msg->mti, event_id, msg->source_id,
-                                        _interface->get_current_tick())) {
-            return; /* Already bridged recently */
-        }
-    }
-
-#if ENABLE_DEBUG_TEXT_LOGS
-#ifdef ARDUINO_COMPATIBLE
-    Serial.printf("[USB-GW] bridge_from_thread: calling _usb_send_openlcb_msg\n");
-#endif
-#endif
-    _usb_send_openlcb_msg(msg);
+    out.source_alias = src_alias;
+    out.dest_alias = dst_alias;
+    out.dest_transport = TRANSPORT_USB;
+    _usb_send_openlcb_msg(&out);
 }
 
 bool UsbSerialGatewayDriver_is_active(void) {
