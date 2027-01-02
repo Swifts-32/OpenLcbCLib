@@ -42,10 +42,36 @@
 
 #include "openlcb_types.h"
 
-/** @brief Maximum GridConnect frame length including null terminator.
- *  Sized for a multi-frame message (e.g. a full SNIP reply in addressed
- *  standard frames) encoded into a single buffer. */
-#define MAX_USB_GRIDCONNECT_LEN 1024
+/* --- GridConnect buffer sizing ------------------------------------------
+ *
+ * OpenLcbUsbGridConnect_encode() fragments ONE OpenLCB message into CAN
+ * frames and accumulates their ":XXXXXXXXN..;" text in a single buffer, so
+ * the buffer must hold the largest message the stack can emit:
+ *
+ *   - STREAM_SEND: DID + (LEN_MESSAGE_BYTES_STREAM - 1) data bytes at
+ *     7 data bytes per CAN frame -> 1 + ceil((LEN_MESSAGE_BYTES_STREAM-1)/7)
+ *     frames.  With the previous fixed 1024-byte buffer this silently
+ *     dropped any stream chunk above 253 payload bytes (1024-byte stream
+ *     chunks need 148 frames / 4132 chars), stalling config-mem streaming.
+ *   - Addressed standard frames (worst case a full SNIP reply,
+ *     LEN_SNIP_STRUCTURE bytes): 6 payload bytes per frame.
+ *
+ * A full 8-byte CAN frame encodes to 28 chars (":XXXXXXXXN" + 16 hex +
+ * ";"); no message's final frame is longer.  Deriving the size from the
+ * message limits keeps it correct when USER_DEFINED_STREAM_BUFFER_LEN or
+ * the SNIP structure grows. */
+#define _USB_GC_FRAMES_STREAM                                                   \
+    (1 + (((LEN_MESSAGE_BYTES_STREAM) - 1 + 6) / 7))
+#define _USB_GC_FRAMES_STANDARD ((LEN_SNIP_STRUCTURE + 5) / 6)
+#define _USB_GC_FRAMES_MAX                                                      \
+    ((_USB_GC_FRAMES_STREAM > _USB_GC_FRAMES_STANDARD) ? _USB_GC_FRAMES_STREAM  \
+                                                       : _USB_GC_FRAMES_STANDARD)
+
+/** @brief Maximum GridConnect buffer length including null terminator.
+ *  Sized for the largest single message the stack can emit (see the sizing
+ *  derivation above): a full stream chunk plus margin, and never smaller
+ *  than a full SNIP reply in addressed standard frames. */
+#define MAX_USB_GRIDCONNECT_LEN (_USB_GC_FRAMES_MAX * 28 + 16)
 
 /** @brief GridConnect start delimiter. */
 #define USB_GC_START ':'
